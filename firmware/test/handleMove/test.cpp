@@ -470,6 +470,181 @@ static void testTweenIsSmoothAndLimited()
     CHECK(time > 0.99 && time < 1.01);
 }
 
+// one step of the simulation, like run(), returns the status of the move
+static HandleMove::Status step(HandleMove& move, Handle& handle)
+{
+    const auto status = move.update(handle.position, c_dt);
+    if (status == HandleMove::Running)
+    {
+        if (move.resting())
+        {
+            handle.release();
+        }
+        else
+        {
+            handle.step(move.reference());
+        }
+    }
+    return status;
+}
+
+static void testRetargetNeedsRunningMove()
+{
+    HandleMove move;
+    CHECK(!move.retarget(c_start, c_target));
+    move.start(c_start, c_target, 1);
+    CHECK(!move.retarget(c_start, c_target + Vector2D(6, 0))); // too far for a retarget, a new move
+    CHECK(move.target() == c_target);
+    move.cancel();
+    CHECK(!move.retarget(c_start, c_target));
+}
+
+static void testRepeatedTargetChangesNothing()
+{
+    HandleMove move;
+    Handle handle;
+    move.start(c_start, c_target, 1);
+    for (auto i = 0; i < 300; ++i)
+    {
+        step(move, handle);
+    }
+    const auto reference = move.reference();
+    CHECK(move.retarget(handle.position, c_target));
+    CHECK(move.reference() == reference);
+    const auto result = run(move, handle);
+    CHECK(result.status == HandleMove::Landed);
+    CHECK(distanceToTarget(handle) <= 0.5);
+}
+
+// The host sends the position of a moving object every frame (Unity SwitchTo). Starting the move over every frame (the bug)
+// would keep the reference at the handle, retargeting has to make the handle follow the object.
+static void testFollowsMovingTarget()
+{
+    const auto frame = 16; // steps of c_dt between two messages of the host
+    const auto velocity = Vector2D(30, 10); // mm/s
+
+    for (auto speed : {1.0, 100.0})
+    {
+        HandleMove move;
+        Handle handle;
+        move.start(c_start, c_target, speed);
+        // let it land first, then the object starts moving
+        CHECK(run(move, handle).status == HandleMove::Landed);
+        auto target = c_target;
+        auto ended = false;
+        auto maxLagAfterStart = 0.0;
+        for (auto i = 0; i < 3000; ++i) // 3 s
+        {
+            target = target + velocity * c_dt;
+            if (i % frame == 0)
+            {
+                if (!move.retarget(handle.position, target))
+                {
+                    move.start(handle.position, target, speed); // what the panto does for an idle move
+                }
+            }
+            const auto status = step(move, handle);
+            if (status != HandleMove::Running)
+            {
+                ended = true;
+            }
+            if (i > 1500)
+            {
+                maxLagAfterStart = std::max(maxLagAfterStart, (target - handle.position).length());
+            }
+        }
+        CHECK(!ended); // neither timed out nor off the path while following
+        CHECK(move.active());
+        CHECK(maxLagAfterStart < 2); // follows closely once the start is over
+        // the object stops, the handle lands at it
+        if (!move.retarget(handle.position, target))
+        {
+            move.start(handle.position, target, speed);
+        }
+        const auto result = run(move, handle);
+        CHECK(result.status == HandleMove::Landed);
+        CHECK((target - handle.position).length() <= 0.5);
+    }
+}
+
+static void testFollowsCurve()
+{
+    // an object circling around the target, the path of the move changes direction all the time
+    HandleMove move;
+    Handle handle;
+    handle.friction = 0.3;
+    move.start(c_start, c_target, 1);
+    CHECK(run(move, handle).status == HandleMove::Landed);
+    auto ended = false;
+    auto maxLag = 0.0;
+    Vector2D target = c_target;
+    for (auto i = 0; i < 6000; ++i) // 6 s, one turn per 3 s
+    {
+        const auto angle = 2 * M_PI * i * c_dt / 3;
+        target = c_target + Vector2D(10 * std::sin(angle), 10 * (1 - std::cos(angle)));
+        if (i % 16 == 0 && !move.retarget(handle.position, target))
+        {
+            move.start(handle.position, target, 1);
+        }
+        if (step(move, handle) != HandleMove::Running)
+        {
+            ended = true;
+        }
+        if (i > 1500)
+        {
+            maxLag = std::max(maxLag, (target - handle.position).length());
+        }
+    }
+    CHECK(!ended);
+    CHECK(maxLag < 3);
+}
+
+static void testRetargetWhileResting()
+{
+    HandleMove move;
+    Handle handle;
+    move.start(c_start, c_target, 1);
+    while (!move.resting())
+    {
+        CHECK(step(move, handle) == HandleMove::Running);
+    }
+    // a small shift within the tolerance keeps the motors released
+    const auto near = c_target + Vector2D(0.2, 0);
+    CHECK(move.retarget(handle.position, near));
+    CHECK(move.resting());
+    // a larger one engages them again, without a jump of the reference
+    const auto next = c_target + Vector2D(3, 0);
+    CHECK(move.retarget(handle.position, next));
+    CHECK(!move.resting());
+    CHECK((move.reference() - handle.position).length() < 0.000001);
+    const auto result = run(move, handle);
+    CHECK(result.status == HandleMove::Landed);
+    CHECK((next - handle.position).length() <= 0.5);
+}
+
+static void testRunawayIsStoppedWhileFollowing()
+{
+    // retargeting doesn't move the path along with a handle that runs away sideways
+    HandleMove move;
+    Handle handle;
+    move.start(c_start, c_target, 1);
+    CHECK(run(move, handle).status == HandleMove::Landed);
+    auto target = c_target;
+    auto status = HandleMove::Running;
+    move.start(handle.position, target, 1);
+    for (auto i = 0; i < 3000 && status == HandleMove::Running; ++i)
+    {
+        target = target + Vector2D(0, -20 * c_dt); // the object moves down
+        handle.position = handle.position + Vector2D(-20 * c_dt, -20 * c_dt); // the handle drifts off to the side
+        if (i % 16 == 0)
+        {
+            move.retarget(handle.position, target);
+        }
+        status = move.update(handle.position, c_dt);
+    }
+    CHECK(status == HandleMove::Deviated);
+}
+
 int main()
 {
     testLandsWithoutDisturbance();
@@ -488,6 +663,12 @@ int main()
     testInvalidPositions();
     testCancelAndRestart();
     testTweenIsSmoothAndLimited();
+    testRetargetNeedsRunningMove();
+    testRepeatedTargetChangesNothing();
+    testFollowsMovingTarget();
+    testFollowsCurve();
+    testRetargetWhileResting();
+    testRunawayIsStoppedWhileFollowing();
 
     if (failures == 0)
     {

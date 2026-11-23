@@ -269,6 +269,8 @@ Available control method values:
 - 0x00 Position
 - 0x01 Force rendering
 
+In position mode, the handle moves to the target at the speed set with [0x92 Speed](#0x92-Speed), settles there and the motors are released once it landed (see [0x93 Transition ended](#0x93-transition-ended)). While a move is still running, a new target up to 5 mm away from the current one retargets it instead of starting a new move: it keeps its progress and the speed it was started with. This is how a handle follows a moving object, the host sends the object's position every frame. A target that is further away starts a new move. Sending the target of the last move that landed again, while the handle is still within 0.5 mm of it, doesn't engage the motors, the landing is just reported again.
+
 Example message for setting the it handle position:
 ```
 4450     // magic number
@@ -331,7 +333,7 @@ Available result values:
 - 0x01 Timed out: the handle didn't land within the duration of the movement (1 / speed, at most 30 seconds) plus 3 seconds, for example because it is blocked or the target is out of reach.
 - 0x02 Off the path: the handle got more than 10 mm away from the straight line between its start and the target, including past the target. The motors are released immediately, but the handle can still coast further.
 
-No message is sent if the move is replaced or canceled by another motor, freeze or free message.
+No message is sent if the move is replaced or canceled by another motor, freeze or free message. A move that is retargeted (see [0x90 Motor](#0x90-Motor)) reports once it landed at its latest target.
 
 Example message:
 ```

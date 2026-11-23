@@ -28,6 +28,18 @@ double HandleMove::pathDeviation(Vector2D handlePosition)
         : handlePosition.distancePointToLineSegment(m_start, m_target);
 }
 
+Vector2D HandleMove::closestPointOnPath(Vector2D handlePosition)
+{
+    const auto path = m_target - m_start;
+    const auto lengthSquared = path * path;
+    if (lengthSquared == 0)
+    {
+        return m_start;
+    }
+    const auto t = std::max(0.0, std::min(1.0, ((handlePosition - m_start) * path) / lengthSquared));
+    return m_start + path * t;
+}
+
 void HandleMove::start(Vector2D start, Vector2D target, double speed)
 {
     m_active = true;
@@ -45,7 +57,8 @@ void HandleMove::start(Vector2D start, Vector2D target, double speed)
     m_restTime = 0;
 
     // no speed (also NaN) never reaches the target, so it times out
-    m_speed = speed > 0 ? tweenRate((target - start).length(), 1 / speed) : 0;
+    m_duration = speed > 0 ? 1 / speed : 0;
+    m_speed = speed > 0 ? tweenRate((target - start).length(), m_duration) : 0;
 
     const auto tweenDuration = 1 / m_speed; // infinite for no speed
     m_timeLeft = (tweenDuration < c_maxTweenDuration ? tweenDuration : c_maxTweenDuration) + c_settleTimeout;
@@ -55,6 +68,71 @@ void HandleMove::cancel()
 {
     m_active = false;
     m_resting = false;
+}
+
+bool HandleMove::retarget(Vector2D handlePosition, Vector2D target)
+{
+    if (!m_active)
+    {
+        return false;
+    }
+    const auto shift = (target - m_target).length();
+    if (!(shift <= c_maxRetargetStep)) // also NaN
+    {
+        return false;
+    }
+    if (shift == 0)
+    {
+        // the host repeats the target of an object that doesn't move, the move goes on as it is
+        return true;
+    }
+
+    const auto isValid = !std::isnan(handlePosition.x) && !std::isnan(handlePosition.y);
+    // The path now leads from where the handle was on the old path to the new target. The handle is no further from it than
+    // from the old path, so retargeting doesn't make it deviate, but a handle running away still gets too far off.
+    if (isValid)
+    {
+        m_start = closestPointOnPath(handlePosition);
+    }
+    m_target = target;
+    m_tweenEnd = m_target + m_restCompensation;
+    m_dwellTime = 0;
+    // a target that keeps moving keeps the move alive; a handle that is blocked still times out once the target stops
+    m_timeLeft = m_timeLeft > c_settleTimeout ? m_timeLeft : c_settleTimeout;
+
+    if (m_tweenValue < 1)
+    {
+        // the rest of the tween bends towards the new target, the reference shifts by at most the shift of the target
+        m_reference = m_tweenStart + (m_tweenEnd - m_tweenStart) * profile(m_tweenValue);
+        return true;
+    }
+
+    if (m_resting)
+    {
+        if (!isValid || (m_target - handlePosition).length() <= c_landingTolerance)
+        {
+            // the landing is checked against the new target once the rest is over
+            return true;
+        }
+        // the motors engage again at the handle, a jump of the reference would kick it away
+        m_resting = false;
+        m_correction = Vector2D(0, 0);
+        m_tweenStart = handlePosition;
+        m_reference = handlePosition;
+        m_tweenValue = 0;
+        m_speed = m_duration > 0 ? tweenRate((m_tweenEnd - m_tweenStart).length(), m_duration) : 0;
+        m_settleTime = 0;
+        const auto tweenDuration = 1 / m_speed; // infinite for no speed
+        m_timeLeft = std::max(
+            m_timeLeft, (tweenDuration < c_maxTweenDuration ? tweenDuration : c_maxTweenDuration) + c_settleTimeout);
+        return true;
+    }
+
+    // settling: the reference follows the target right away. The correction for friction only goes on once the target stopped,
+    // the lag behind a moving target isn't friction.
+    m_reference = m_tweenEnd + m_correction;
+    m_settleTime = 0;
+    return true;
 }
 
 HandleMove::Status HandleMove::update(Vector2D handlePosition, double dt)
@@ -167,4 +245,9 @@ bool HandleMove::resting() const
 Vector2D HandleMove::reference() const
 {
     return m_reference;
+}
+
+Vector2D HandleMove::target() const
+{
+    return m_target;
 }
