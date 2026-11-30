@@ -122,6 +122,20 @@ void CppLib::poll()
             logString((char *)oss.str().c_str());
             break;
         }
+        case CONTACT_CALIBRATION_ENDED:
+        {
+            // the firmware already saved and applied the parameters, this is for information only
+            auto calibratedPantoIndex = packet.receiveUInt8();
+            auto result = packet.receiveUInt8();
+            auto stiffness = packet.receiveFloat();
+            auto damping = packet.receiveFloat();
+            std::ostringstream oss;
+            oss << "Contact calibration of handle " << (int)calibratedPantoIndex << ": "
+                << (result == 0 ? "calibrated" : result == 1 ? "failed" : "canceled")
+                << ", stiffness " << stiffness << ", damping " << damping;
+            logString((char *)oss.str().c_str());
+            break;
+        }
         case GRAPH_STATE:
         {
             // handled per packet: unlike positions, no state change may get lost
@@ -250,6 +264,13 @@ void CppLib::sendContactParameters(uint8_t pantoIndex, float stiffness, float da
     p.sendFloat(stiffness);
     p.sendFloat(damping);
     p.sendFloat(maxAddedDamping);
+    sendPacket(p);
+}
+
+void CppLib::sendCalibrateContact(uint8_t pantoIndex)
+{
+    auto p = Packet(CALIBRATE_CONTACT, 1);
+    p.sendUInt8(pantoIndex);
     sendPacket(p);
 }
 
@@ -637,6 +658,12 @@ void SERIAL_EXPORT SetContactParameters(uint64_t handle, uint8_t pantoIndex, flo
 {
     CppLib::setActiveHandle(handle);
     CppLib::sendContactParameters(pantoIndex, stiffness, damping, maxAddedDamping);
+}
+
+void SERIAL_EXPORT CalibrateContact(uint64_t handle, uint8_t pantoIndex)
+{
+    CppLib::setActiveHandle(handle);
+    CppLib::sendCalibrateContact(pantoIndex);
 }
 
 void SERIAL_EXPORT SetSpeedControl(uint64_t handle, uint8_t tethered, float tetherFactor, float tetherInnerRadius, float tetherOuterRadius, uint8_t strategy, uint8_t pockEnabled)

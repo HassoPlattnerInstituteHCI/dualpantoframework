@@ -30,6 +30,7 @@ void ioLoop()
         DPSerial::sendGraphStateChanges();
         DPSerial::sendMoveResults();
         DPSerial::sendPidCalibrationResults();
+        DPSerial::sendContactCalibrationResults();
     }
     PERFMON_STOP("[b] Send positions");
     

@@ -23,6 +23,137 @@ PantoPhysics::PantoPhysics(Panto* panto) : m_panto(panto)
     }
 }
 
+void PantoPhysics::calibrateContact()
+{
+    portENTER_CRITICAL(&m_contactCalibrationMutex);
+    m_contactCalibrationRequested = true;
+    m_contactCalibrationCancelRequested = false;
+    portEXIT_CRITICAL(&m_contactCalibrationMutex);
+}
+
+void PantoPhysics::cancelContactCalibration()
+{
+    portENTER_CRITICAL(&m_contactCalibrationMutex);
+    m_contactCalibrationRequested = false;
+    m_contactCalibrationCancelRequested = true;
+    portEXIT_CRITICAL(&m_contactCalibrationMutex);
+}
+
+bool PantoPhysics::contactCalibrationRunning()
+{
+    return m_contactTuner.active();
+}
+
+PantoPhysics::ContactCalibrationResult PantoPhysics::consumeContactCalibrationResult(
+    ContactTuner::Gains& gains, uint8_t& trials)
+{
+    portENTER_CRITICAL(&m_contactCalibrationMutex);
+    const auto result = m_contactCalibrationResult;
+    gains = m_contactCalibrationGains;
+    trials = m_contactCalibrationTrials;
+    m_contactCalibrationResult = NoContactCalibrationResult;
+    portEXIT_CRITICAL(&m_contactCalibrationMutex);
+    return result;
+}
+
+void PantoPhysics::finishContactCalibration(ContactCalibrationResult result)
+{
+    ContactTuner::Gains gains = {m_previousStiffness, m_previousDamping};
+    if (result == ContactCalibrated)
+    {
+        gains = m_contactTuner.result();
+        m_godObject->setContactParameters(gains.stiffness, gains.damping, m_previousMaxAddedDamping);
+    }
+    else
+    {
+        m_godObject->setContactParameters(m_previousStiffness, m_previousDamping, m_previousMaxAddedDamping);
+    }
+    const auto trials = m_contactTuner.trials();
+    m_contactTuner.cancel();
+    // release the handle
+    m_panto->setIsFrozen(false);
+    m_panto->setTarget(Vector2D(NAN, NAN), false);
+    m_godObject->setPosition(m_currentPosition);
+
+    portENTER_CRITICAL(&m_contactCalibrationMutex);
+    m_contactCalibrationResult = result;
+    m_contactCalibrationGains = gains;
+    m_contactCalibrationTrials = trials;
+    portEXIT_CRITICAL(&m_contactCalibrationMutex);
+}
+
+void PantoPhysics::updateContactCalibration(double dt)
+{
+    portENTER_CRITICAL(&m_contactCalibrationMutex);
+    const auto requested = m_contactCalibrationRequested;
+    const auto cancelRequested = m_contactCalibrationCancelRequested;
+    m_contactCalibrationRequested = false;
+    m_contactCalibrationCancelRequested = false;
+    portEXIT_CRITICAL(&m_contactCalibrationMutex);
+
+    if (cancelRequested && m_contactTuner.active())
+    {
+        finishContactCalibration(ContactCalibrationCanceled);
+        return;
+    }
+    if (requested)
+    {
+        if (m_contactTuner.active())
+        {
+            // a second request restarts it, the parameters from before the first one are kept
+            m_contactTuner.start();
+        }
+        else
+        {
+            m_previousStiffness = m_godObject->contactStiffness();
+            m_previousDamping = m_godObject->contactDamping();
+            m_previousMaxAddedDamping = m_godObject->maxAddedDamping();
+            m_contactTuner.start();
+        }
+        m_panto->cancelMove();
+        m_panto->setInTransition(false);
+        m_panto->setRotation(NAN);
+    }
+    if (!m_contactTuner.active())
+    {
+        return;
+    }
+
+    const auto trials = m_contactTuner.trials();
+    const auto gains = m_contactTuner.gains();
+    m_contactTuner.update(dt, m_currentPosition);
+    if (m_contactTuner.trials() != trials)
+    {
+        DPSerial::sendQueuedDebugLog(
+            "Contact calibration of handle %i, stiffness %.3f damping %.5f: %s (position spread %.2f mm)",
+            m_panto->getPantoIndex(), gains.stiffness, gains.damping,
+            m_contactTuner.lastSpread() <= 0.25 ? "steady" : "shakes", m_contactTuner.lastSpread());
+    }
+    if (m_contactTuner.status() == ContactTuner::Finished)
+    {
+        finishContactCalibration(ContactCalibrated);
+        return;
+    }
+    if (m_contactTuner.status() == ContactTuner::Failed)
+    {
+        finishContactCalibration(ContactCalibrationFailed);
+        return;
+    }
+
+    if (m_contactTuner.holding())
+    {
+        const auto levelGains = m_contactTuner.gains();
+        m_godObject->setContactParameters(levelGains.stiffness, levelGains.damping, m_previousMaxAddedDamping);
+        m_godObject->setPosition(m_contactTuner.anchor());
+        m_panto->setIsFrozen(true);
+    }
+    else
+    {
+        // released, the god object follows the handle as usual
+        m_panto->setIsFrozen(false);
+    }
+}
+
 void PantoPhysics::measureContact(uint64_t now)
 {
     if (m_godObject->inContact() && !isnan(m_currentPosition.x) && !isnan(m_currentPosition.y))
@@ -81,6 +212,7 @@ void PantoPhysics::step()
     const auto dt = m_lastStepTime == 0 ? 0.001 : (now - m_lastStepTime) * 1e-6;
     m_lastStepTime = now;
     m_godObject->setHandleVelocity(m_panto->getVelocity(), dt);
+    updateContactCalibration(dt);
 
     bool isTweening = m_panto->getInTransition();
 

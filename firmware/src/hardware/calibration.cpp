@@ -58,3 +58,35 @@ bool loadPidCalibrationData(uint8_t pantoIndex, PidCalibrationData& data) {
   data = stored;
   return true;
 }
+
+static const uint32_t c_contactCalibrationVersion = 1;
+
+static void contactCalibrationKey(uint8_t pantoIndex, char* key, size_t size) {
+  snprintf(key, size, "contact_%u", pantoIndex);
+}
+
+void saveContactCalibrationData(uint8_t pantoIndex, ContactCalibrationData data) {
+  char key[12];
+  contactCalibrationKey(pantoIndex, key, sizeof(key));
+  data.version = c_contactCalibrationVersion;
+  prefs.begin("calibration", false);
+  prefs.putBytes(key, &data, sizeof(ContactCalibrationData));
+  prefs.end();
+}
+
+bool loadContactCalibrationData(uint8_t pantoIndex, ContactCalibrationData& data) {
+  char key[12];
+  contactCalibrationKey(pantoIndex, key, sizeof(key));
+  ContactCalibrationData stored = {0, 0, 0};
+  prefs.begin("calibration", true);
+  // logs a NOT_FOUND error before the first calibration, that is fine
+  const auto length = prefs.getBytes(key, &stored, sizeof(ContactCalibrationData));
+  prefs.end();
+  if (length != sizeof(ContactCalibrationData) || stored.version != c_contactCalibrationVersion ||
+      !std::isfinite(stored.stiffness) || !std::isfinite(stored.damping) ||
+      stored.stiffness <= 0 || stored.damping < 0) {
+    return false;
+  }
+  data = stored;
+  return true;
+}

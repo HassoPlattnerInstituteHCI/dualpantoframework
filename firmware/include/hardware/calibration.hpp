@@ -29,3 +29,14 @@ struct PidCalibrationData {
 void savePidCalibrationData(uint8_t pantoIndex, PidCalibrationData data);
 // false if there is none, or it is from another version or invalid
 bool loadPidCalibrationData(uint8_t pantoIndex, PidCalibrationData& data);
+
+// stiffness and damping of walls and the freeze of one panto, found by the contact calibration
+struct ContactCalibrationData {
+  uint32_t version;
+  float stiffness;
+  float damping;
+};
+
+void saveContactCalibrationData(uint8_t pantoIndex, ContactCalibrationData data);
+// false if there is none, or it is from another version or invalid
+bool loadContactCalibrationData(uint8_t pantoIndex, ContactCalibrationData& data);

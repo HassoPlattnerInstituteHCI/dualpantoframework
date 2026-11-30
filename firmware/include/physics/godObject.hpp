@@ -56,8 +56,9 @@ private:
     // keeps wall and freeze from putting energy into the handle, see PassivityController
     PassivityController m_passivity;
     bool m_inContact = false;
-    // mm, the contact spring doesn't get stronger beyond this, so the damping keeps some motor power
-    static constexpr double c_maxSpringDepth = 1.5;
+    // the contact spring doesn't get stronger than this, so the damping keeps some motor power. A force, not a
+    // depth: a handle that needs a softer spring reaches the same force, only a bit deeper in the wall.
+    static constexpr double c_maxSpringForce = 0.5625; // 0.375 * 1.5 mm
     // the handles differ a bit, so the force gains are per handle
     uint8_t m_pantoIndex = 0;
     // contact spring and damping, from the hardware config until 0xAC changes them. Floats, so that the
@@ -120,6 +121,8 @@ public:
     bool isOnGraph();
     uint16_t getActiveGraphId();
     Vector2D getPosition();
+    // moves the god object, for the contact calibration: while frozen, the handle is held at it
+    void setPosition(Vector2D position);
     Vector2D getActiveForce();
     // wall: only pushes out and only damps across the wall; otherwise (freeze) holds the handle at the god object
     Vector2D getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition, bool wall = true);

@@ -47,9 +47,10 @@ const float forceP = 0.375;
 const float forceI = 0;
 const float forceD = 0;
 // force per mm/s of handle velocity, damps wall contacts and the freeze. Per handle, upper (0) and lower (1).
-const float forceDamping[2] = {0.002, 0.002};
+// The upper handle shakes with the stiffness of the lower one, see the contact calibration (0xAD).
+const float forceDamping[2] = {0.0006, 0.002};
 const float forcePidFactor[2][3] = {
-  {forceP, forceI, forceD}, {forceP, forceI, forceD}
+  {0.125, forceI, forceD}, {forceP, forceI, forceD}
 };
 const uint8_t motorPwmPin[] = {
     40, 40, 25, 40, 40, 23

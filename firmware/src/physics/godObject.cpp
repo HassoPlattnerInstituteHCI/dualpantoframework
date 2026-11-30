@@ -286,14 +286,15 @@ Vector2D GodObject::getCollisionForce(Vector2D godObjectPosition, Vector2D handl
     // the virtual object can either be a) the godobject or b) the tether
     const double stiffness = m_stiffness;
     const double damping = m_damping;
+    const auto maxDepth = stiffness > 0 ? c_maxSpringForce / stiffness : INFINITY;
     const auto error = godObjectPosition - handlePosition;
     const auto depth = error.length();
     const auto force = wall ?
-        ContactForce::wall(godObjectPosition, handlePosition, m_handleVelocity, stiffness, damping, c_maxSpringDepth) :
-        ContactForce::hold(godObjectPosition, handlePosition, m_handleVelocity, stiffness, damping, c_maxSpringDepth);
+        ContactForce::wall(godObjectPosition, handlePosition, m_handleVelocity, stiffness, damping, maxDepth) :
+        ContactForce::hold(godObjectPosition, handlePosition, m_handleVelocity, stiffness, damping, maxDepth);
     m_inContact = true;
     const auto passive = m_passivity.update(force, handlePosition, m_handleVelocity,
-        ContactForce::springEnergy(depth, stiffness, c_maxSpringDepth), m_dt);
+        ContactForce::springEnergy(depth, stiffness, maxDepth), m_dt);
     if (wall && depth > 1e-9)
     {
         // the added damping must not pull the handle into the wall either
@@ -340,6 +341,11 @@ float GodObject::contactDamping() const
 float GodObject::maxAddedDamping() const
 {
     return m_maxAddedDamping;
+}
+
+void GodObject::setPosition(Vector2D position)
+{
+    m_position = position;
 }
 
 void GodObject::endFrame()

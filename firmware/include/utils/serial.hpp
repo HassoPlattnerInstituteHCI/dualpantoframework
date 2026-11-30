@@ -94,6 +94,7 @@ private:
     static void receiveSpeedControl();
     static void receiveCalibratePid();
     static void receiveContactParameters();
+    static void receiveCalibrateContact();
     static void receiveCreateGraph();
     static void receiveAddGraphNodes();
     static void receiveAddGraphEdges();
@@ -119,6 +120,7 @@ public:
     static void sendTransitionEnded(uint8_t panto, uint8_t result);
     static void sendMoveResults();
     static void sendPidCalibrationResults();
+    static void sendContactCalibrationResults();
     static void sendInstantDebugLog(const char *message, ...);
     static void sendQueuedDebugLog(const char *message, ...);
     static void processDebugLogQueue();

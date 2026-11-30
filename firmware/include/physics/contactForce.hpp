@@ -12,7 +12,8 @@ so the handle bounces. The damper takes the energy out. Its gain is per mm/s, so
 namespace ContactForce
 {
     // The spring force stops growing beyond maxDepth (mm). The motors are at their limit there anyway, and
-    // a spring that takes all of their power leaves nothing for the damping.
+    // a spring that takes all of their power leaves nothing for the damping. The god object passes the depth
+    // of a maximum force, so softer handles reach the same force.
     // Holds the handle at the anchor (freeze): spring towards it, damping against any motion.
     Vector2D hold(Vector2D anchor, Vector2D handle, Vector2D velocity, double stiffness, double damping,
         double maxDepth = INFINITY);

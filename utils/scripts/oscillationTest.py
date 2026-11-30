@@ -6,6 +6,7 @@ Physical oscillation test on the device, without Unity. Drives the handles itsel
                                              [--tests move,hold,wall] [--plot]
 
 Tests (all handles one after another, the other handle is free):
+- calibrate: moves to the center and runs the contact calibration (0xAD), which saves its result on the device.
 - move: moves to a list of targets (--targets) and reports per move the result, duration, overshoot past the target,
         the oscillation while settling and how far the handle drifts after the motors are released.
 - hold: moves to the center and freezes the handle there (0xA8). Freezing holds the handle with the force path
@@ -42,6 +43,9 @@ ENABLE_OBSTACLE = 0xA3
 DISABLE_OBSTACLE = 0xA4
 CONTACT_PARAMETERS = 0xAC
 PID = 0x91
+CALIBRATE_CONTACT = 0xAD
+CONTACT_CALIBRATION_ENDED = 0x95
+CONTACT_RESULTS = {0: "calibrated", 1: "failed", 2: "canceled"}
 
 RESULTS = {0: "landed", 1: "timed out", 2: "deviated"}
 NAN = float("nan")
@@ -61,7 +65,9 @@ class Recorder:
         # the firmware's own measurement during a contact, at the full frame rate:
         # (time, panto, frames, position spread, speed rms, speed max, added damping avg, added damping max)
         self.contact = []
-        session.handlers = {POSITION: self.on_position, TRANSITION_ENDED: self.on_transition}
+        self.contact_calibrations = []  # (time, panto, result, stiffness, damping)
+        session.handlers = {POSITION: self.on_position, TRANSITION_ENDED: self.on_transition,
+                            CONTACT_CALIBRATION_ENDED: self.on_contact_calibration}
         self.log_handler = None
 
     def now(self):
@@ -73,6 +79,11 @@ class Recorder:
             x, y, rotation, god_x, god_y = struct.unpack(">5f", payload[panto * 20:panto * 20 + 20])
             self.samples[panto].append((now, x, y, god_x, god_y))
             self.positions_file.write("%.4f,%i,%.3f,%.3f,%.3f,%.3f,%.3f\n" % (now, panto, x, y, rotation, god_x, god_y))
+
+    def on_contact_calibration(self, payload):
+        panto, result = payload[0], payload[1]
+        stiffness, damping = struct.unpack(">2f", payload[2:10])
+        self.contact_calibrations.append((self.now(), panto, result, stiffness, damping))
 
     def on_transition(self, payload):
         self.transitions.append((self.now(), payload[0], payload[1] if len(payload) > 1 else 0))
@@ -382,6 +393,32 @@ def device_contact_stats(recorder, panto, start, end):
     }
 
 
+def test_calibrate(recorder, session, log, panto, center, problems):
+    """0xAD at the center, the firmware logs every level."""
+    ended, _ = move(recorder, session, log, panto, center)
+    if ended is None:
+        problems.append("handle %i: couldn't move to the center for the contact calibration" % panto)
+        return {}
+    recorder.wait(0.5)
+    started = recorder.now()
+    session.device.send(CALIBRATE_CONTACT, bytes([panto]))
+    end = time.time() + 60
+    while time.time() < end:
+        recorder.wait(0.1)
+        results = [c for c in recorder.contact_calibrations if c[1] == panto and c[0] >= started]
+        if results:
+            _, _, result, stiffness, damping = results[0]
+            log("handle %i contact calibration %s after %.1f s: stiffness %.4f, damping %.6f"
+                % (panto, CONTACT_RESULTS.get(result, result), recorder.now() - started, stiffness, damping))
+            if result != 0:
+                problems.append("handle %i: contact calibration %s" % (panto, CONTACT_RESULTS.get(result, result)))
+            return {"result": CONTACT_RESULTS.get(result, result), "stiffness": stiffness, "damping": damping,
+                    "duration": round(recorder.now() - started, 1)}
+    problems.append("handle %i: no contact calibration result" % panto)
+    session.send_tracked(FREE, bytes([panto]))
+    return {}
+
+
 def test_hold(recorder, session, log, panto, center, hold_time, problems):
     ended, _ = move(recorder, session, log, panto, center)
     if ended is None:
@@ -541,7 +578,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", default="/dev/cu.SLAB_USBtoUART")
     parser.add_argument("--panto", type=int, default=0xFF, help="0, 1 or 255 for both")
-    parser.add_argument("--tests", default="move,hold,wall", help="comma separated: move, hold, wall, push, random")
+    parser.add_argument("--tests", default="move,hold,wall",
+                        help="comma separated: calibrate (contact calibration, 0xAD), move, hold, wall, push, random")
     parser.add_argument("--center", default="0,-100", help="x,y in mm, for hold, wall and as the middle of the moves")
     parser.add_argument("--targets", default="0,-100;-40,-100;40,-100;0,-140;0,-70;-30,-130;30,-130;0,-100",
                         help="move targets x,y;x,y;... in mm")
@@ -644,6 +682,8 @@ def main():
 
         for panto in pantos:
             handle = summary["handles"].setdefault(panto, {})
+            if "calibrate" in tests:
+                handle["calibrate"] = test_calibrate(recorder, session, log, panto, center, problems)
             if "move" in tests:
                 start = recorder.now()
                 handle["move"] = test_move(recorder, session, log, panto, targets, problems)

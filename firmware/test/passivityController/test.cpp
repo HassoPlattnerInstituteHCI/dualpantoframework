@@ -22,9 +22,12 @@ static const double dt = 0.001;
 
 // A handle frozen at 0 (spring towards it), with mass, a bit of friction, and a loop that sees the handle
 // delayFrames late, which is what makes the spring oscillate. Returns the peak to peak motion in the last second.
+// The simulation checks the mechanism, with a larger maximum than the device default: it has no motor and
+// structure dynamics, on the device more added damping made a handle shake at 30 Hz.
 static double simulateHold(double damping, bool passivity, double mass, int delayFrames, double friction)
 {
     PassivityController controller(delayFrames);
+    controller.setMaxDamping(0.02);
     auto x = 1.0; // starts 1 mm off
     auto v = 0.0;
     double xs[32];

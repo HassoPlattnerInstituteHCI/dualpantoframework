@@ -51,6 +51,7 @@ The available values for messages from the framework to the hardware are:
   - [0x92 Speed](#0x92-Speed) - This message specifies the speed to use for tweening positions 
   - [0x93 Transition ended](#0x93-transition-ended) - This message reports that a move has ended, and whether the handle landed, the move timed out or the handle left its path.
   - [0x94 PID calibration ended](#0x94-PID-calibration-ended) - This message reports the result of a PID calibration and the gains now in use.
+  - [0x95 Contact calibration ended](#0x95-Contact-calibration-ended) - This message reports the result of a contact calibration and the stiffness and damping now in use.
   - [0xA0 Create obstacle](#0xA0-Create-obstacle) - This message specifies an obstacle to be added to one or both handles. Note: The obstacle isn't enabled automatically after creation. An enable message is required to enable it.
   - [0xA1 Add to obstacle](#0xA1-Add-to-obstacle) - This message specifies positions to be appended to an obstacle.
   - [0xA2 Remove obstacle](#0xA2-Remove-obstacle) - This message specifies an obstacle to remove.
@@ -64,6 +65,7 @@ The available values for messages from the framework to the hardware are:
   - [0xAA Set Speed Control](#0xAA-SpeedControl) - Enable or disable speed control with different configuration options
   - [0xAB Calibrate PID](#0xAB-Calibrate-PID) - This message starts the automatic tuning of the linkage motors' PID gains.
   - [0xAC Contact parameters](#0xAC-Contact-parameters) - This message sets the stiffness and damping of walls and the freeze for one or both handles.
+  - [0xAD Calibrate contact](#0xAD-Calibrate-contact) - This message starts the automatic search for the stiffness and damping of walls and the freeze that a handle holds without oscillating.
 - 0xB0 to 0xBF - Haptic graph messages (see [Haptic graphs](#Haptic-graphs))
   - [0xB0 Create graph](#0xB0-Create-graph) - This message creates an empty graph. Note: The graph isn't enabled automatically after creation.
   - [0xB1 Add graph nodes](#0xB1-Add-graph-nodes) - This message adds nodes to a graph.
@@ -367,6 +369,28 @@ FFFFFFFF // I
 FFFFFFFF // D
 ```
 
+### 0x95 Contact calibration ended
+
+This message is sent once a contact calibration started with [0xAD Calibrate contact](#0xAD-Calibrate-contact) has ended. The handle is released at this point. It contains the pantograph index and the result, both encoded as an 8 bit unsigned integer, followed by the stiffness and the damping now in use for walls and the freeze of that handle, each encoded as a 32 bit float.
+
+Available result values:
+
+- 0x00 Calibrated: the values are in use and are saved on the device. They are also used after a restart, instead of the ones from the hardware config.
+- 0x01 Failed: the handle shook even with the softest level. The values from before are kept.
+- 0x02 Canceled: a motor, freeze, free or contact parameters message, or another calibration request, arrived during the calibration. The values from before are kept.
+
+Example message:
+```
+4450     // magic number
+95       // message type: contact calibration ended
+00       // packet ID: not utilized
+000A     // payload length: 1 byte for index, 1 for result, 2x4 for stiffness and damping
+00       // panto index: 0x00 for me handle
+00       // result: 0x00 for calibrated
+FFFFFFFF // stiffness
+FFFFFFFF // damping
+```
+
 ### 0xA0 Create obstacle
 
 This message contains the pantograph index, encoded as an 8 bit unsigned integer, the obstacle ID, encoded as a 16 bit unsigned integer, and multiple 2D vectors, each encoded as a pair of 32 bit floats.
@@ -543,13 +567,15 @@ FF       // panto index: 0xFF for both handles
 
 This message sets how walls, passable obstacles, rails and the [freeze](#0xA8-Freeze) feel on one or both handles. The handles of a device can differ (motors, friction, play), so a contact that is stable on one handle can oscillate on the other. It contains the pantograph index, encoded as an 8 bit unsigned integer (0xFF for both handles), followed by three values, each encoded as a 32 bit float:
 
-- Stiffness: force per mm the handle is in the wall or away from the frozen position. The spring stops growing at 1.5 mm, beyond that the force stays the same.
+- Stiffness: force per mm the handle is in the wall or away from the frozen position. The spring force stops growing at 0.5625 (the force of the default stiffness 0.375 at 1.5 mm), beyond that it stays the same, so a softer handle reaches the same force a bit deeper in the wall.
 - Damping: force per mm/s of handle velocity. In a wall only the velocity across the wall is damped, sliding along it isn't, and the wall never pulls the handle in.
 - Max added damping: force per mm/s the passivity controller may add at most. It counts the energy of a contact and adds damping only when the contact is about to give the handle more energy than it stored, which is what makes a handle oscillate. 0 switches it off.
 
-A negative value (or NaN) sets that value back to the hardware config (forcePidFactor P and forceDamping), the max added damping back to its default of 0.02. The values are used until the next restart and aren't saved on the device. Haptic graphs have their own gains, see [0xB0 Create graph](#0xB0-Create-graph).
+A negative value (or NaN) sets that value back to the hardware config (forcePidFactor P and forceDamping), the max added damping back to its default of 0.002. The values are used until the next restart and aren't saved on the device. Haptic graphs have their own gains, see [0xB0 Create graph](#0xB0-Create-graph).
 
 While a handle is in contact, the firmware writes a debug log every 0.5 s, measured at the full frame rate: the spread of the position (0 for a handle that holds still), the speed and the damping the passivity controller added. This is meant for tuning, for example with utils/scripts/oscillationTest.py.
+
+[0xAD Calibrate contact](#0xAD-Calibrate-contact) finds these values automatically and saves them on the device. This message overrides them until the next restart, a negative value goes back to the hardware config, not to the calibrated value.
 
 Example message for a softer contact on the it handle, with the default damping:
 ```
@@ -561,6 +587,32 @@ AC       // message type: contact parameters
 3E800000 // stiffness: 0.25
 BF800000 // damping: -1, the hardware config
 BF800000 // max added damping: -1, the default
+```
+
+### 0xAD Calibrate contact
+
+This message starts the automatic search for the stiffness and damping of walls and the freeze of one or both handles. The handles of a device can differ, and a handle above its limit may hold still at first and only start to shake (at about 30 Hz) once it is disturbed. It contains the pantograph index, encoded as an 8 bit unsigned integer. 0xFF calibrates both handles at the same time.
+
+The handle is calibrated where it is, so move it to the middle of the workspace first (for example with a [0x90 Motor](#0x90-Motor) message, and wait for [0x93 Transition ended](#0x93-transition-ended)). Then, for each stiffness level from 0.4 down to about 0.054 (each 0.8 times the one before, with a damping of 5 ms times the stiffness):
+
+1. The handle is released for 0.3 s, so that it calms down.
+2. It is frozen where it is, and has to hold still for 0.5 s.
+3. The point it is held at jumps by 2 mm in x for 40 ms, then the handle has to settle again within 0.6 s. The same in y.
+
+A level passes if the position spread, measured on the device at the full frame rate, stays below 0.25 mm. A handle that gets more than 6 mm away fails the level at once. The result is the level below the stiffest one that passed, which has to pass as well, so there is a margin. A level takes about 2 seconds, the whole calibration up to about 20 seconds.
+
+- Don't hold the handle during the calibration. Obstacles and graphs should be disabled.
+- Any motor, freeze, free or [0xAC Contact parameters](#0xAC-Contact-parameters) message cancels the calibration.
+- Each level is logged as a debug log, the result is reported with [0x95 Contact calibration ended](#0x95-Contact-calibration-ended).
+- The maximum damping of the passivity controller isn't changed.
+
+Example message:
+```
+4450     // magic number
+AD       // message type: calibrate contact
+00       // packet ID: not utilized
+0001     // payload length: 1 byte for index
+FF       // panto index: 0xFF for both handles
 ```
 
 ### Haptic graphs

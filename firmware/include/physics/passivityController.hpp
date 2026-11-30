@@ -25,8 +25,9 @@ private:
     // force * mm the contact may give back on top of the stored spring energy, before damping kicks in.
     // Some credit keeps encoder noise from triggering it, too much lets an oscillation grow first.
     static constexpr double c_maxCredit = 0.02;
-    // force per mm/s, so the added damping itself can't become violent with a noisy velocity
-    static constexpr double c_maxDamping = 0.02;
+    // force per mm/s, so the added damping itself can't become violent with a noisy, late velocity.
+    // On the device more damping made a handle shake at 30 Hz, so this stays small.
+    static constexpr double c_maxDamping = 0.002;
     // mm/s, below this the deficit is taken out gradually, the velocity is mostly noise there
     static constexpr double c_minSpeed = 2;
 

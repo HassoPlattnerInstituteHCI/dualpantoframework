@@ -87,6 +87,13 @@ void physicsSetup()
     for (unsigned char i = 0; i < pantoCount; ++i)
     {
         pantoPhysics.emplace_back(&pantos[i]);
+        ContactCalibrationData contact;
+        if (loadContactCalibrationData(i, contact))
+        {
+            pantoPhysics[i].godObject()->setContactParameters(contact.stiffness, contact.damping, -1);
+            DPSerial::sendQueuedDebugLog("Using calibrated contact for handle %i: stiffness %.3f, damping %.5f",
+                i, contact.stiffness, contact.damping);
+        }
     }
 }
 

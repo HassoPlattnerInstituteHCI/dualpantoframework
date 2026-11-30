@@ -38,6 +38,7 @@ std::map<MessageType, ReceiveHandler>
         {SPEED_CONTROL, DPSerial::receiveSpeedControl},
         {CALIBRATE_PID, DPSerial::receiveCalibratePid},
         {CONTACT_PARAMETERS, DPSerial::receiveContactParameters},
+        {CALIBRATE_CONTACT, DPSerial::receiveCalibrateContact},
         {CREATE_GRAPH, DPSerial::receiveCreateGraph},
         {ADD_GRAPH_NODES, DPSerial::receiveAddGraphNodes},
         {ADD_GRAPH_EDGES, DPSerial::receiveAddGraphEdges},
@@ -313,6 +314,10 @@ void DPSerial::receiveMotor()
 {
     const auto controlMethod = receiveUInt8();
     const auto pantoIndex = receiveUInt8();
+    if (pantoIndex < pantoPhysics.size())
+    {
+        pantoPhysics[pantoIndex].cancelContactCalibration();
+    }
 
     const auto target = Vector2D(receiveFloat(), receiveFloat());
     pantos[pantoIndex].setRotation(receiveFloat());
@@ -501,6 +506,7 @@ void DPSerial::receiveFreeze()
     {
         if (pantoIndex == 0xFF || i == pantoIndex)
         {
+            pantoPhysics[i].cancelContactCalibration();
             const auto target = pantos[i].getPosition();
             pantos[i].cancelMove();
             pantos[i].setTarget(target, 0);
@@ -520,11 +526,25 @@ void DPSerial::receiveContactParameters()
     {
         if (pantoIndex == 0xFF || i == pantoIndex)
         {
+            pantoPhysics[i].cancelContactCalibration();
             const auto godObject = pantoPhysics[i].godObject();
             godObject->setContactParameters(stiffness, damping, maxAddedDamping);
             sendQueuedDebugLog(
                 "Contact parameters of handle %i: stiffness %.3f, damping %.4f, max added damping %.4f (negative: default)",
                 i, godObject->contactStiffness(), godObject->contactDamping(), godObject->maxAddedDamping());
+        }
+    }
+}
+
+void DPSerial::receiveCalibrateContact()
+{
+    const auto pantoIndex = receiveUInt8();
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            sendQueuedDebugLog("Calibrating the contact of handle %i, this takes up to half a minute", i);
+            pantoPhysics[i].calibrateContact();
         }
     }
 }
@@ -549,6 +569,7 @@ void DPSerial::receiveFree()
     {
         if (pantoIndex == 0xFF || i == pantoIndex)
         {
+            pantoPhysics[i].cancelContactCalibration();
             pantos[i].cancelMove();
             pantos[i].setTarget(Vector2D(NAN, NAN), 0);
             pantos[i].setRotation(NAN);
@@ -930,6 +951,46 @@ void DPSerial::sendPidCalibrationResults()
         sendFloat(gains.p);
         sendFloat(gains.i);
         sendFloat(gains.d);
+        portEXIT_CRITICAL(&s_serialMutex);
+    }
+}
+
+void DPSerial::sendContactCalibrationResults()
+{
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        ContactTuner::Gains gains;
+        uint8_t trials;
+        const auto result = pantoPhysics[i].consumeContactCalibrationResult(gains, trials);
+        if (result == PantoPhysics::NoContactCalibrationResult)
+        {
+            continue;
+        }
+        if (result == PantoPhysics::ContactCalibrated)
+        {
+            saveContactCalibrationData(i, {0, static_cast<float>(gains.stiffness), static_cast<float>(gains.damping)});
+            sendQueuedDebugLog(
+                "Contact of handle %i calibrated and saved: stiffness %.3f, damping %.5f, after %i levels",
+                i, gains.stiffness, gains.damping, trials);
+        }
+        else if (result == PantoPhysics::ContactCalibrationFailed)
+        {
+            sendQueuedDebugLog(
+                "Contact calibration of handle %i failed, even the softest level shakes. Kept stiffness %.3f, damping %.5f",
+                i, gains.stiffness, gains.damping);
+        }
+        else
+        {
+            sendQueuedDebugLog("Contact calibration of handle %i canceled, kept the previous parameters", i);
+        }
+
+        portENTER_CRITICAL(&s_serialMutex);
+        sendMagicNumber();
+        sendHeader(CONTACT_CALIBRATION_ENDED, 10); // index, result, 2 floats
+        sendUInt8(i);
+        sendUInt8(result == PantoPhysics::ContactCalibrated ? 0 : result == PantoPhysics::ContactCalibrationFailed ? 1 : 2);
+        sendFloat(gains.stiffness);
+        sendFloat(gains.damping);
         portEXIT_CRITICAL(&s_serialMutex);
     }
 }
