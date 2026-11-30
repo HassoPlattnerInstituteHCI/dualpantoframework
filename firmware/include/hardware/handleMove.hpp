@@ -13,6 +13,10 @@ A move of the handle to a target position. Runs in three phases:
    difference is added to the point to settle at, the reference moves there from the handle and the move goes back to phase 2.
 
 The move ends and the motors have to be released if the handle didn't land in time, or as soon as it got too far off the path.
+
+A running move can be retargeted, e.g. while the host keeps sending the position of an object the handle follows. The move then keeps
+its progress instead of starting over: restarting from the handle with the minimum jerk profile every frame would hardly move the
+reference at all, so the handle would never follow.
 */
 class HandleMove
 {
@@ -45,6 +49,8 @@ private:
     static constexpr double c_maxPathDeviation = 10; // mm
     static constexpr double c_settleTimeout = 3; // s
     static constexpr double c_maxTweenDuration = 30; // s; also limits the time for very low or invalid speeds
+    // mm; a retarget shifts the reference by up to this much at once. A target further away is a new move.
+    static constexpr double c_maxRetargetStep = 5;
 
     bool m_active = false;
     bool m_resting = false;
@@ -57,6 +63,7 @@ private:
     Vector2D m_tweenEnd = Vector2D(0, 0);
     Vector2D m_dwellPosition = Vector2D(0, 0);
     double m_speed = 0;
+    double m_duration = 0; // s, 1 / speed as requested; 0 for no speed
     double m_tweenValue = 0;
     double m_timeLeft = 0;
     double m_settleTime = 0;
@@ -69,14 +76,20 @@ private:
     // tween value per second for a tween over distance that takes at least duration
     static double tweenRate(double distance, double duration);
     double pathDeviation(Vector2D handlePosition);
+    Vector2D closestPointOnPath(Vector2D handlePosition);
 
 public:
     void start(Vector2D start, Vector2D target, double speed);
     void cancel();
+    // Moves a running move to a new target and keeps its progress. Returns false if there is no running move or the target
+    // moved further than c_maxRetargetStep, then a new move has to be started instead.
+    bool retarget(Vector2D handlePosition, Vector2D target);
     // advances the move by dt seconds, the status is only Landed, TimedOut or Deviated for the frame the move ends in
     Status update(Vector2D handlePosition, double dt);
     bool active() const;
     // the motors have to be released while this is true
     bool resting() const;
     Vector2D reference() const;
+    Vector2D target() const;
+    static constexpr double landingTolerance() { return c_landingTolerance; }
 };

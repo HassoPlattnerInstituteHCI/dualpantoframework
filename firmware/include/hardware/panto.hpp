@@ -152,6 +152,8 @@ private:
     MoveCommand m_moveCommand = NoMoveCommand;
     Vector2D m_moveCommandTarget = Vector2D(0, 0);
     HandleMove::Status m_moveResult = HandleMove::Idle;
+    // the target of the last move that landed, NaN if the handle got another command since. Only the physics task touches it.
+    Vector2D m_landedTarget = Vector2D(NAN, NAN);
     portMUX_TYPE m_moveMutex = portMUX_INITIALIZER_UNLOCKED;
 
     // The PID calibration drives the moves itself, only the physics task touches m_tuner.

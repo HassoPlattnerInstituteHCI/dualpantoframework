@@ -173,6 +173,12 @@ void Panto::updateMove()
     m_moveCommand = NoMoveCommand;
     portEXIT_CRITICAL(&m_moveMutex);
 
+    auto alreadyLanded = false;
+    if (command != NoMoveCommand)
+    {
+        // only a repeat of the very same target counts as already landed
+        m_landedTarget = command == StartMove && commandTarget == m_landedTarget ? m_landedTarget : Vector2D(NAN, NAN);
+    }
     if (command != NoMoveCommand && m_tuner.active())
     {
         // anything else the host asks for ends the calibration, with the gains from before
@@ -200,7 +206,16 @@ void Panto::updateMove()
     }
     else if (command == StartMove)
     {
-        startMove(commandTarget, m_tweeningSpeed);
+        // The host sends the target again every frame while the handle follows an object (Unity SwitchTo). A running move
+        // is retargeted; starting it over each time would keep the reference at the handle, so the handle wouldn't follow.
+        const auto retargeted = m_move.retarget(handlePosition, commandTarget);
+        // the handle already landed at this target and is still there: confirm it instead of engaging the motors again
+        alreadyLanded = !retargeted && !m_move.active() && commandTarget == m_landedTarget &&
+            (commandTarget - handlePosition).length() <= HandleMove::landingTolerance();
+        if (!retargeted && !alreadyLanded)
+        {
+            startMove(commandTarget, m_tweeningSpeed);
+        }
     }
     else if (command == StartPidCalibration)
     {
@@ -231,6 +246,10 @@ void Panto::updateMove()
     }
 
     auto status = m_move.update(handlePosition, dt);
+    if (alreadyLanded)
+    {
+        status = HandleMove::Landed;
+    }
     if (isTuning && status == HandleMove::Running &&
         !m_tuner.sample(handlePosition, m_move.reference(), dt))
     {
@@ -272,6 +291,10 @@ void Panto::updateMove()
         }
         else
         {
+            if (status == HandleMove::Landed)
+            {
+                m_landedTarget = m_move.target();
+            }
             portENTER_CRITICAL(&m_moveMutex);
             m_moveResult = status;
             portEXIT_CRITICAL(&m_moveMutex);
