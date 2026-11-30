@@ -4,9 +4,10 @@
 #include "physics/contactForce.hpp"
 #include "utils/serial.hpp"
 
-GodObject::GodObject(Vector2D position)
+GodObject::GodObject(Vector2D position, uint8_t pantoIndex)
     : m_position(position), m_tetherPosition(position), m_obstacleMutex(portMUX_INITIALIZER_UNLOCKED), m_possibleCollisions(new std::set<uint16_t>())
 {
+    m_pantoIndex = pantoIndex < 2 ? pantoIndex : 0;
 }
 
 GodObject::~GodObject()
@@ -282,20 +283,41 @@ void GodObject::leaveGraph()
 Vector2D GodObject::getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition, bool wall){
     // spring damper between the virtual object and the handle
     // the virtual object can either be a) the godobject or b) the tether
-    if (wall)
+    const auto stiffness = forcePidFactor[m_pantoIndex][0];
+    const auto damping = forceDamping[m_pantoIndex];
+    const auto error = godObjectPosition - handlePosition;
+    const auto depth = error.length();
+    const auto force = wall ?
+        ContactForce::wall(godObjectPosition, handlePosition, m_handleVelocity, stiffness, damping, c_maxSpringDepth) :
+        ContactForce::hold(godObjectPosition, handlePosition, m_handleVelocity, stiffness, damping, c_maxSpringDepth);
+    m_inContact = true;
+    const auto passive = m_passivity.update(force, handlePosition, m_handleVelocity,
+        ContactForce::springEnergy(depth, stiffness, c_maxSpringDepth), m_dt);
+    if (wall && depth > 1e-9)
     {
-        return ContactForce::wall(godObjectPosition, handlePosition, m_handleVelocity, forceP, forceDamping);
+        // the added damping must not pull the handle into the wall either
+        return ContactForce::pushOnly(passive, error * (1 / depth));
     }
-    return ContactForce::hold(godObjectPosition, handlePosition, m_handleVelocity, forceP, forceDamping);
+    return passive;
 }
 
-void GodObject::setHandleVelocity(Vector2D velocity)
+void GodObject::setHandleVelocity(Vector2D velocity, double dt)
 {
     m_handleVelocity = velocity;
+    m_dt = dt;
+}
+
+void GodObject::endFrame()
+{
+    if (!m_inContact)
+    {
+        m_passivity.reset();
+    }
+    m_inContact = false;
 }
 
 Vector2D GodObject::getTetherForce(Vector2D error){
-    auto force = error * forcePidFactor[0][0] + (error - m_lastErrorTether) * forcePidFactor[0][2];
+    auto force = error * forcePidFactor[m_pantoIndex][0] + (error - m_lastErrorTether) * forcePidFactor[m_pantoIndex][2];
     m_lastErrorTether = error;
     return force;
 }
@@ -563,9 +585,9 @@ void GodObject::createGraph(uint16_t id, double captureRadius, double junctionRa
         captureRadius,
         junctionRadius,
         breakawayDistance,
-        p >= 0 ? p : forcePidFactor[0][0],
-        i >= 0 ? i : forcePidFactor[0][1],
-        d >= 0 ? d : forcePidFactor[0][2]);
+        p >= 0 ? p : forcePidFactor[m_pantoIndex][0],
+        i >= 0 ? i : forcePidFactor[m_pantoIndex][1],
+        d >= 0 ? d : forcePidFactor[m_pantoIndex][2]);
 
     portENTER_CRITICAL(&m_obstacleMutex);
 

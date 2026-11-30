@@ -10,6 +10,7 @@
 #include "physics/hapticGraph.hpp"
 #include "physics/indexedEdge.hpp"
 #include "physics/obstacle.hpp"
+#include "physics/passivityController.hpp"
 #include "physics/rail.hpp"
 #include "physics/hashtable.hpp"
 #include "utils/vector.hpp"
@@ -51,6 +52,14 @@ private:
     u_short m_numCollisions = 0; // for speed control; when the speed is controlled and a collision with multiple walls occurs (in a corner) then the 2nd collision must also be feelable
     bool m_doneColliding;
     Vector2D m_handleVelocity = Vector2D(0, 0);
+    double m_dt = 0.001;
+    // keeps wall and freeze from putting energy into the handle, see PassivityController
+    PassivityController m_passivity;
+    bool m_inContact = false;
+    // mm, the contact spring doesn't get stronger beyond this, so the damping keeps some motor power
+    static constexpr double c_maxSpringDepth = 1.5;
+    // the handles differ a bit, so the force gains are per handle
+    uint8_t m_pantoIndex = 0;
     std::set<uint16_t>* m_possibleCollisions;
     std::deque<GodObjectAction*> m_actionQueue;
 
@@ -82,7 +91,7 @@ private:
     void leaveGraph();
 
 public:
-    GodObject(Vector2D position = Vector2D());
+    GodObject(Vector2D position = Vector2D(), uint8_t pantoIndex = 0);
     ~GodObject();
     void setMovementDirection(Vector2D movementDirection);
     void update();
@@ -109,7 +118,9 @@ public:
     Vector2D getActiveForce();
     // wall: only pushes out and only damps across the wall; otherwise (freeze) holds the handle at the god object
     Vector2D getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition, bool wall = true);
-    void setHandleVelocity(Vector2D velocity);
+    void setHandleVelocity(Vector2D velocity, double dt);
+    // after move(): ends the energy count of a contact that is over
+    void endFrame();
     Vector2D getTetherForce(Vector2D error);
     void renderForce(Vector2D collisionForce, Vector2D tetherForce);
     bool processTetheringForce(Vector2D handlePosition, bool lastCollisionState);

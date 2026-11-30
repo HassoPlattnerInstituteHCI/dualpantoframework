@@ -1,5 +1,7 @@
 #include "physics/pantoPhysics.hpp"
 
+#include <esp_timer.h>
+
 #include "utils/performanceMonitor.hpp"
 #include "utils/serial.hpp"
 
@@ -10,7 +12,7 @@ PantoPhysics::PantoPhysics(Panto* panto) : m_panto(panto)
     m_currentPosition = m_panto->getPosition();
     try
     {
-        m_godObject = new GodObject(m_currentPosition);
+        m_godObject = new GodObject(m_currentPosition, m_panto->getPantoIndex());
     }
     catch(const std::bad_alloc& e)
     {
@@ -33,7 +35,11 @@ void PantoPhysics::step()
     m_godObject->update();
 
     m_currentPosition = m_panto->getPosition();
-    m_godObject->setHandleVelocity(m_panto->getVelocity());
+    const uint64_t now = esp_timer_get_time();
+    // the first frame has no previous one, a usual frame time is close enough
+    const auto dt = m_lastStepTime == 0 ? 0.001 : (now - m_lastStepTime) * 1e-6;
+    m_lastStepTime = now;
+    m_godObject->setHandleVelocity(m_panto->getVelocity(), dt);
 
     bool isTweening = m_panto->getInTransition();
 
@@ -42,6 +48,7 @@ void PantoPhysics::step()
     // PERFMON_STOP("[baa] Physics::step::prep");
     // PERFMON_START("[bab] Physics::step::move");
     bool isForceActive = m_godObject->move(isTweening, m_panto->getIsFrozen());
+    m_godObject->endFrame();
     // PERFMON_STOP("[bab] Physics::step::move");
     // PERFMON_START("[bac] Physics::step::motor");
     

@@ -35,6 +35,13 @@ for (const pantoName in input.pantos) {
   }
 }
 
+// forcePidFactor and forceDamping can be one value for both handles, or one per handle: [upper, lower]
+const forceGains = Array.isArray(input.forcePidFactor[0]) ?
+  input.forcePidFactor : [input.forcePidFactor, input.forcePidFactor];
+const forceDampingInput = input.forceDamping !== undefined ? input.forceDamping : 0.002;
+const forceDamping = Array.isArray(forceDampingInput) ?
+  forceDampingInput : [forceDampingInput, forceDampingInput];
+
 function aggregate(name, valueIfUndefined = 0, map = ((x) => x)) {
   let array = aggregates[name];
   if (!array) {
@@ -181,13 +188,13 @@ const float motor_powerLimitForce[] = {
   ${aggregate('motor_powerLimitForce')}
 };
 extern float pidFactor[${pantoCount*3}][3];
-const float forceP = ${input.forcePidFactor[0]};
-const float forceI = ${input.forcePidFactor[1]};
-const float forceD = ${input.forcePidFactor[2]};
-// force per mm/s of handle velocity, damps wall contacts and the freeze
-const float forceDamping = ${input.forceDamping !== undefined ? input.forceDamping : 0.002};
+const float forceP = ${forceGains[0][0]};
+const float forceI = ${forceGains[0][1]};
+const float forceD = ${forceGains[0][2]};
+// force per mm/s of handle velocity, damps wall contacts and the freeze. Per handle, upper (0) and lower (1).
+const float forceDamping[2] = {${forceDamping.join(', ')}};
 const float forcePidFactor[2][3] = {
-  {forceP, forceI, forceD}, {forceP, forceI, forceD}
+  {${forceGains[0].join(', ')}}, {${forceGains[1].join(', ')}}
 };
 const uint8_t motorPwmPin[] = {
     ${aggregate('motor_pwmPin', input.dummyPin)}

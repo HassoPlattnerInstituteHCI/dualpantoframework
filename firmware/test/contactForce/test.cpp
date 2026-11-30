@@ -113,8 +113,41 @@ static void testDampingStopsBouncingWithDelay()
     CHECK(simulateBounces(0, mass, 3) > 0.5);
 }
 
+static void testSpringIsCapped()
+{
+    // 10 mm in, capped at 1.5 mm: the same force as at 1.5 mm, and damping is still added on top
+    const auto deep = ContactForce::wall(anchor, Vector2D(0, -110), Vector2D(0, 0), k, d, 1.5);
+    CHECK(near(deep.y, 1.5 * k));
+    const auto moving = ContactForce::wall(anchor, Vector2D(0, -110), Vector2D(0, -100), k, d, 1.5);
+    CHECK(near(moving.y, 1.5 * k + 100 * d));
+    const auto hold = ContactForce::hold(Vector2D(0, 0), Vector2D(30, 40), Vector2D(0, 0), k, d, 1.5);
+    CHECK(near(hold.length(), 1.5 * k));
+    CHECK(hold.x < 0 && hold.y < 0);
+}
+
+static void testSpringEnergy()
+{
+    CHECK(near(ContactForce::springEnergy(2, k), 0.5 * k * 4));
+    // beyond the cap the force is constant, the energy grows linearly
+    CHECK(near(ContactForce::springEnergy(3, k, 1.5), 0.5 * k * 1.5 * 1.5 + k * 1.5 * 1.5));
+    CHECK(ContactForce::springEnergy(-1, k) == 0);
+}
+
+static void testPushOnly()
+{
+    const Vector2D out(0, 1);
+    // a pull into the wall loses its part across the wall, sliding along it stays
+    const auto pulled = ContactForce::pushOnly(Vector2D(0.3, -0.5), out);
+    CHECK(near(pulled.x, 0.3) && near(pulled.y, 0));
+    const auto pushed = ContactForce::pushOnly(Vector2D(0.3, 0.5), out);
+    CHECK(near(pushed.x, 0.3) && near(pushed.y, 0.5));
+}
+
 int main()
 {
+    testSpringIsCapped();
+    testSpringEnergy();
+    testPushOnly();
     testWallSpringAtRest();
     testWallDampsMovingIn();
     testWallDampsMovingOut();
