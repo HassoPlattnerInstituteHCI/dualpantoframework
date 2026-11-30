@@ -2,6 +2,8 @@
 
 #include <vector>
 
+#include <esp_timer.h>
+
 #include "utils/performanceMonitor.hpp"
 #include "utils/serial.hpp"
 
@@ -115,6 +117,7 @@ void Panto::forwardKinematics()
     m_jacobian[1][0] = delta_1_y_3;
     m_jacobian[1][1] = delta_5_y_3;
     // PERFMON_STOP("[abbl] set jacobian matrix");
+    m_velocityEstimator.update(Vector2D(m_handleX, m_handleY), esp_timer_get_time());
     updateMove();
     inverseKinematics();
 }
@@ -695,6 +698,11 @@ float Panto::getActuationAngle(const uint8_t localIndex) const
 Vector2D Panto::getPosition() const
 {
     return Vector2D(m_handleX, m_handleY);
+};
+
+Vector2D Panto::getVelocity() const
+{
+    return m_velocityEstimator.velocity();
 };
 
 float Panto::getRotation() const

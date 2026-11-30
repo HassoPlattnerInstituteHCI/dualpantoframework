@@ -184,6 +184,8 @@ extern float pidFactor[${pantoCount*3}][3];
 const float forceP = ${input.forcePidFactor[0]};
 const float forceI = ${input.forcePidFactor[1]};
 const float forceD = ${input.forcePidFactor[2]};
+// force per mm/s of handle velocity, damps wall contacts and the freeze
+const float forceDamping = ${input.forceDamping !== undefined ? input.forceDamping : 0.002};
 const float forcePidFactor[2][3] = {
   {forceP, forceI, forceD}, {forceP, forceI, forceD}
 };

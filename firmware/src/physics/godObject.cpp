@@ -1,6 +1,7 @@
 #include "physics/godObject.hpp"
 
 #include "config/config.hpp"
+#include "physics/contactForce.hpp"
 #include "utils/serial.hpp"
 
 GodObject::GodObject(Vector2D position)
@@ -87,7 +88,7 @@ bool GodObject::move(bool isTweening, bool isFrozen)
     Vector2D nextGoPosition;
     Vector2D handlePosition = m_position + m_movementDirection;
     if (isFrozen){
-        renderForce(getCollisionForce(m_position, handlePosition), Vector2D(0,0));
+        renderForce(getCollisionForce(m_position, handlePosition, false), Vector2D(0,0));
         return true;
     }
     if (moveOnGraph(handlePosition, isTweening))
@@ -278,13 +279,19 @@ void GodObject::leaveGraph()
     m_graphStateChanged = true;
 }
 
-Vector2D GodObject::getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition){
-    // the PID error is the difference between the virtual object and the handle position
+Vector2D GodObject::getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition, bool wall){
+    // spring damper between the virtual object and the handle
     // the virtual object can either be a) the godobject or b) the tether
-    auto error = godObjectPosition - handlePosition;
-    auto force = error * forcePidFactor[0][0] + (error - m_lastError) * forcePidFactor[0][2];
-    m_lastError = error;
-    return force;
+    if (wall)
+    {
+        return ContactForce::wall(godObjectPosition, handlePosition, m_handleVelocity, forceP, forceDamping);
+    }
+    return ContactForce::hold(godObjectPosition, handlePosition, m_handleVelocity, forceP, forceDamping);
+}
+
+void GodObject::setHandleVelocity(Vector2D velocity)
+{
+    m_handleVelocity = velocity;
 }
 
 Vector2D GodObject::getTetherForce(Vector2D error){

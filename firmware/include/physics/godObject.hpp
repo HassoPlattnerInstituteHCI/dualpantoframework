@@ -50,7 +50,7 @@ private:
     bool m_processingObstacleCollision;
     u_short m_numCollisions = 0; // for speed control; when the speed is controlled and a collision with multiple walls occurs (in a corner) then the 2nd collision must also be feelable
     bool m_doneColliding;
-    Vector2D m_lastError;
+    Vector2D m_handleVelocity = Vector2D(0, 0);
     std::set<uint16_t>* m_possibleCollisions;
     std::deque<GodObjectAction*> m_actionQueue;
 
@@ -107,7 +107,9 @@ public:
     uint16_t getActiveGraphId();
     Vector2D getPosition();
     Vector2D getActiveForce();
-    Vector2D getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition);
+    // wall: only pushes out and only damps across the wall; otherwise (freeze) holds the handle at the god object
+    Vector2D getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition, bool wall = true);
+    void setHandleVelocity(Vector2D velocity);
     Vector2D getTetherForce(Vector2D error);
     void renderForce(Vector2D collisionForce, Vector2D tetherForce);
     bool processTetheringForce(Vector2D handlePosition, bool lastCollisionState);

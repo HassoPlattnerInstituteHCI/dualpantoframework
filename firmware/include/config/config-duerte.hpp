@@ -43,6 +43,8 @@ extern float pidFactor[6][3];
 const float forceP = 0.375; //changed from 0.375
 const float forceI = 0.0;
 const float forceD = 0.0;
+// force per mm/s of handle velocity, damps wall contacts and the freeze
+const float forceDamping = 0.002;
 const float forcePidFactor[2][3] = {
   {forceP, forceI, forceD}, {forceP, forceI, forceD}
 };

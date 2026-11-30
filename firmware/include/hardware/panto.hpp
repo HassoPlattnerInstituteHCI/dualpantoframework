@@ -8,6 +8,7 @@
 #include "hardware/medianFilter.hpp"
 #include "hardware/pidTuner.hpp"
 #include "utils/vector.hpp"
+#include "utils/velocityEstimator.hpp"
 #include <EEPROM.h>
 #include "hardware/Kalman.h"
 
@@ -109,6 +110,7 @@ private:
     float m_pointingAngle = 0;
     float m_handleX = 0;
     float m_handleY = 0;
+    VelocityEstimator m_velocityEstimator;
 
     float m_prev_handleX = 0;
     float m_prev_handleY = 0;
@@ -164,6 +166,8 @@ public:
     Panto(uint8_t pantoIndex);
     float getActuationAngle(const uint8_t index) const;
     Vector2D getPosition() const;
+    // mm/s, estimated from the positions of the last few ms
+    Vector2D getVelocity() const;
     float getRotation() const;
     void setAngleAccessor(const uint8_t index, const AngleAccessor accessor);
     void setTarget(const Vector2D target, const bool isForceRendering);

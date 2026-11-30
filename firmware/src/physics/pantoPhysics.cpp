@@ -33,6 +33,7 @@ void PantoPhysics::step()
     m_godObject->update();
 
     m_currentPosition = m_panto->getPosition();
+    m_godObject->setHandleVelocity(m_panto->getVelocity());
 
     bool isTweening = m_panto->getInTransition();
 
