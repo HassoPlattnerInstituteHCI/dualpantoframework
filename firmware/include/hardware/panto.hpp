@@ -4,6 +4,8 @@
 
 #include "config/config.hpp"
 #include "hardware/angleAccessor.hpp"
+#include "hardware/handleMove.hpp"
+#include "hardware/pidTuner.hpp"
 #include "utils/vector.hpp"
 #include <EEPROM.h>
 #include "hardware/Kalman.h"
@@ -20,6 +22,15 @@
 
 class Panto
 {
+public:
+    enum PidCalibrationResult
+    {
+        NoPidCalibrationResult,
+        PidCalibrated,
+        PidCalibrationFailed,
+        PidCalibrationCanceled
+    };
+
 private:
     static const uint16_t c_ledcFrequency = 20000;
     static const uint16_t c_ledcResolution = 12;
@@ -65,6 +76,8 @@ private:
     float m_targetAngle[c_dofCount];
     float m_previousDiff[c_dofCount];
     float m_integral[c_dofCount];
+    float m_derivative[c_dofCount];
+    static constexpr float c_derivativeFilter = 0.2f; // the encoders only update about every 5th frame
     uint32_t m_prevTime = 0;
 
 //    kalman
@@ -102,12 +115,8 @@ private:
 
     float m_targetX = 0;
     float m_targetY = 0;
-    float m_startX = 0;
-    float m_startY = 0;
     float m_filteredX = 0;
     float m_filteredY = 0;
-    float m_tweeningValue = 0.0f;
-    float m_tweeningStep = 0.00001f;
     float m_tweeningSpeed = 1.0f;
     uint32_t m_tweeningPrevtime = 0;
     float m_dt = 0.0001f;
@@ -119,6 +128,34 @@ private:
     bool m_isFrozen = false;
     bool m_isCalibrating = false;
 
+    // Moves are requested by the I/O task, but only the physics task touches m_move.
+    enum MoveCommand
+    {
+        NoMoveCommand,
+        StartMove,
+        CancelMove,
+        StartPidCalibration
+    };
+    HandleMove m_move;
+    MoveCommand m_moveCommand = NoMoveCommand;
+    Vector2D m_moveCommandTarget = Vector2D(0, 0);
+    HandleMove::Status m_moveResult = HandleMove::Idle;
+    portMUX_TYPE m_moveMutex = portMUX_INITIALIZER_UNLOCKED;
+
+    // The PID calibration drives the moves itself, only the physics task touches m_tuner.
+    static constexpr double c_pidCalibrationCenterDistance = 0.5; // times the mean arm reach, from the bases
+    static constexpr double c_pidCalibrationAmplitude = 0.12; // times the mean arm reach
+    PidTuner m_tuner;
+    PidCalibrationResult m_pidCalibrationResult = NoPidCalibrationResult;
+    PidTuner::Gains m_pidCalibrationGains = {0, 0, 0};
+    double m_pidCalibrationBaseline = 0;
+    double m_pidCalibrationScore = 0;
+    int m_pidCalibrationTrials = 0;
+
+    void startMove(const Vector2D target, const double speed);
+    void setLinkageGains(const PidTuner::Gains gains);
+    void finishPidCalibration(const PidCalibrationResult result);
+    void updateMove();
     void inverseKinematics();
     void setMotor(
         const uint8_t& localIndex, const bool& dir, const float& power);
@@ -130,6 +167,18 @@ public:
     float getRotation() const;
     void setAngleAccessor(const uint8_t index, const AngleAccessor accessor);
     void setTarget(const Vector2D target, const bool isForceRendering);
+    void moveTo(const Vector2D target);
+    void cancelMove();
+    // gives the motors back to a running move after a force interrupted it
+    void resumeMove();
+    // returns Landed, TimedOut or Deviated once per finished move, otherwise Idle
+    HandleMove::Status consumeMoveResult();
+    // tunes P and D of the linkage motors with test moves, any other move, force, freeze or free cancels it
+    void calibratePid();
+    // returns the result once per finished calibration, otherwise NoPidCalibrationResult. The gains are in use already.
+    PidCalibrationResult consumePidCalibrationResult(
+        PidTuner::Gains& gains, double& baselineScore, double& score, int& trials);
+    void setLinkagePid(const float p, const float i, const float d);
     void setSpeed(const float speed);
     void setRotation(const float rotation);
     bool getCalibrationState();

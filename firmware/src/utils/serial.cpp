@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "hardware/calibration.hpp"
 #include "hardware/panto.hpp"
 #include "physics/pantoPhysics.hpp"
 #include "utils/vector.hpp"
@@ -34,7 +35,15 @@ std::map<MessageType, ReceiveHandler>
         {CREATE_RAIL, DPSerial::receiveCreateRail},
         {FREEZE, DPSerial::receiveFreeze},
         {FREE, DPSerial::receiveFree},
-        {SPEED_CONTROL, DPSerial::receiveSpeedControl}};
+        {SPEED_CONTROL, DPSerial::receiveSpeedControl},
+        {CALIBRATE_PID, DPSerial::receiveCalibratePid},
+        {CREATE_GRAPH, DPSerial::receiveCreateGraph},
+        {ADD_GRAPH_NODES, DPSerial::receiveAddGraphNodes},
+        {ADD_GRAPH_EDGES, DPSerial::receiveAddGraphEdges},
+        {REMOVE_GRAPH, DPSerial::receiveRemoveGraph},
+        {ENABLE_GRAPH, DPSerial::receiveEnableGraph},
+        {DISABLE_GRAPH, DPSerial::receiveDisableGraph},
+        {SET_GRAPH_SINKS, DPSerial::receiveSetGraphSinks}};
 
 // === private ===
 
@@ -305,13 +314,24 @@ void DPSerial::receiveMotor()
     const auto pantoIndex = receiveUInt8();
 
     const auto target = Vector2D(receiveFloat(), receiveFloat());
-    if (!isnan(target.x) && !isnan(target.y))
-    {
-        pantos[pantoIndex].setInTransition(true);
-        //DPSerial::sendInstantDebugLog("In Transition");
-    }
     pantos[pantoIndex].setRotation(receiveFloat());
-    pantos[pantoIndex].setTarget(target, controlMethod == 1);
+    const auto hasTarget = !isnan(target.x) && !isnan(target.y);
+    if (controlMethod == 1)
+    {
+        pantos[pantoIndex].cancelMove();
+        // this keeps the physics from overwriting the force
+        pantos[pantoIndex].setInTransition(hasTarget);
+        pantos[pantoIndex].setTarget(target, true);
+    }
+    else if (hasTarget)
+    {
+        pantos[pantoIndex].moveTo(target);
+    }
+    else
+    {
+        pantos[pantoIndex].cancelMove();
+        pantos[pantoIndex].setTarget(target, false);
+    }
 };
 
 void DPSerial::receivePID()
@@ -481,9 +501,23 @@ void DPSerial::receiveFreeze()
         if (pantoIndex == 0xFF || i == pantoIndex)
         {
             const auto target = pantos[i].getPosition();
+            pantos[i].cancelMove();
             pantos[i].setTarget(target, 0);
             pantos[i].setRotation(pantos[i].getRotation());
             pantos[i].setIsFrozen(true);
+        }
+    }
+}
+
+void DPSerial::receiveCalibratePid()
+{
+    const auto pantoIndex = receiveUInt8();
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            sendQueuedDebugLog("Calibrating the PID of handle %i, this takes a few minutes", i);
+            pantos[i].calibratePid();
         }
     }
 }
@@ -495,9 +529,9 @@ void DPSerial::receiveFree()
     {
         if (pantoIndex == 0xFF || i == pantoIndex)
         {
+            pantos[i].cancelMove();
             pantos[i].setTarget(Vector2D(NAN, NAN), 0);
             pantos[i].setRotation(NAN);
-            pantos[i].setInTransition(false);
             pantos[i].setIsFrozen(false);
         }
     }
@@ -529,6 +563,136 @@ void DPSerial::receiveSpeedControl()
     for (auto i = 0; i < pantoPhysics.size(); ++i)
     {
         pantoPhysics[i].godObject()->setSpeedControl(tethered, tetherFactor, tetherInnerRadius, tetherOuterRadius, strategy, pockEnabled);
+    }
+}
+
+void DPSerial::receiveCreateGraph()
+{
+    auto pantoIndex = receiveUInt8();
+    auto id = receiveUInt16();
+    auto captureRadius = receiveFloat();
+    auto junctionRadius = receiveFloat();
+    auto breakawayDistance = receiveFloat();
+    auto p = receiveFloat();
+    auto i = receiveFloat();
+    auto d = receiveFloat();
+
+    for (auto panto = 0; panto < pantoPhysics.size(); ++panto)
+    {
+        if (pantoIndex == 0xFF || panto == pantoIndex)
+        {
+            pantoPhysics[panto].godObject()->createGraph(id, captureRadius, junctionRadius, breakawayDistance, p, i, d);
+        }
+    }
+}
+
+void DPSerial::receiveAddGraphNodes()
+{
+    auto pantoIndex = receiveUInt8();
+    auto id = receiveUInt16();
+
+    auto nodeCount = (s_header.PayloadSize - 1 - 2) / (2 + 2 * 4 + 1);
+
+    std::vector<HapticGraph::NodeData> nodes;
+    nodes.reserve(nodeCount);
+
+    for (auto i = 0; i < nodeCount; ++i)
+    {
+        auto nodeId = receiveUInt16();
+        // separate statements: the evaluation order of function arguments is unspecified
+        auto x = receiveFloat();
+        auto y = receiveFloat();
+        auto flags = receiveUInt8();
+        nodes.push_back({nodeId, Vector2D(x, y), (flags & GRAPH_NODE_ENTRY) != 0});
+    }
+
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            pantoPhysics[i].godObject()->addGraphNodes(id, nodes);
+        }
+    }
+}
+
+void DPSerial::receiveAddGraphEdges()
+{
+    auto pantoIndex = receiveUInt8();
+    auto id = receiveUInt16();
+
+    auto edgeCount = (s_header.PayloadSize - 1 - 2) / (2 * 2);
+
+    std::vector<std::pair<uint16_t, uint16_t>> edges;
+    edges.reserve(edgeCount);
+
+    for (auto i = 0; i < edgeCount; ++i)
+    {
+        auto firstId = receiveUInt16();
+        auto secondId = receiveUInt16();
+        edges.emplace_back(firstId, secondId);
+    }
+
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if ((pantoIndex == 0xFF || i == pantoIndex) &&
+            !pantoPhysics[i].godObject()->addGraphEdges(id, edges))
+        {
+            sendQueuedDebugLog("Could not add all edges to graph %i", id);
+        }
+    }
+}
+
+void DPSerial::receiveRemoveGraph()
+{
+    auto pantoIndex = receiveUInt8();
+    auto id = receiveUInt16();
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            pantoPhysics[i].godObject()->removeGraph(id);
+        }
+    }
+}
+
+void DPSerial::receiveEnableGraph()
+{
+    auto pantoIndex = receiveUInt8();
+    auto id = receiveUInt16();
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            pantoPhysics[i].godObject()->enableGraph(id);
+        }
+    }
+}
+
+void DPSerial::receiveDisableGraph()
+{
+    auto pantoIndex = receiveUInt8();
+    auto id = receiveUInt16();
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            pantoPhysics[i].godObject()->enableGraph(id, false);
+        }
+    }
+}
+
+void DPSerial::receiveSetGraphSinks()
+{
+    auto pantoIndex = receiveUInt8();
+    auto id = receiveUInt16();
+    auto radius = receiveFloat();
+    auto depth = receiveFloat();
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            pantoPhysics[i].godObject()->setGraphSinks(id, radius, depth);
+        }
     }
 }
 
@@ -625,6 +789,25 @@ void DPSerial::sendPosition()
     portEXIT_CRITICAL(&s_serialMutex);
 };
 
+void DPSerial::sendGraphStateChanges()
+{
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        auto godObject = pantoPhysics[i].godObject();
+        if (!godObject->consumeGraphStateChange())
+        {
+            continue;
+        }
+        portENTER_CRITICAL(&s_serialMutex);
+        sendMagicNumber();
+        sendHeader(GRAPH_STATE, 4); // 1 for index, 1 for state, 2 for graph id
+        sendUInt8(i);
+        sendUInt8(godObject->isOnGraph() ? 1 : 0);
+        sendUInt16(godObject->getActiveGraphId());
+        portEXIT_CRITICAL(&s_serialMutex);
+    }
+}
+
 void DPSerial::sendInstantDebugLog(const char *message, ...)
 {
     portENTER_CRITICAL(&s_serialMutex);
@@ -651,15 +834,85 @@ void DPSerial::sendQueuedDebugLog(const char *message, ...)
     portEXIT_CRITICAL(&s_serialMutex);
 };
 
-void DPSerial::sendTransitionEnded(uint8_t panto)
+void DPSerial::sendTransitionEnded(uint8_t panto, uint8_t result)
 {
     // signal when tweening is over
     portENTER_CRITICAL(&s_serialMutex);
     sendMagicNumber();
-    sendHeader(TRANSITION_ENDED, 1); // 1 byte for the panto index is enough
+    sendHeader(TRANSITION_ENDED, 2); // 1 for the panto index, 1 for the result
     sendUInt8(panto);
+    sendUInt8(result);
     portEXIT_CRITICAL(&s_serialMutex);
 };
+
+void DPSerial::sendMoveResults()
+{
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        const auto result = pantos[i].consumeMoveResult();
+        if (result == HandleMove::Idle)
+        {
+            continue;
+        }
+        if (result == HandleMove::Landed)
+        {
+            sendTransitionEnded(i, 0);
+        }
+        else if (result == HandleMove::TimedOut)
+        {
+            sendTransitionEnded(i, 1);
+            sendQueuedDebugLog("Move of handle %i timed out, motors released", i);
+        }
+        else
+        {
+            sendTransitionEnded(i, 2);
+            sendQueuedDebugLog("Handle %i got too far off the path of its move, motors released", i);
+        }
+    }
+}
+
+void DPSerial::sendPidCalibrationResults()
+{
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        PidTuner::Gains gains;
+        double baselineScore;
+        double score;
+        int trials;
+        const auto result = pantos[i].consumePidCalibrationResult(gains, baselineScore, score, trials);
+        if (result == Panto::NoPidCalibrationResult)
+        {
+            continue;
+        }
+        if (result == Panto::PidCalibrated)
+        {
+            savePidCalibrationData(i, {0, static_cast<float>(gains.p), static_cast<float>(gains.i), static_cast<float>(gains.d)});
+            sendQueuedDebugLog(
+                "PID of handle %i calibrated and saved: P %.3f, I %.3f, D %.1f. Score %.3f -> %.3f in %i trials",
+                i, gains.p, gains.i, gains.d, baselineScore, score, trials);
+        }
+        else if (result == Panto::PidCalibrationFailed)
+        {
+            sendQueuedDebugLog(
+                "PID calibration of handle %i failed, kept P %.3f, I %.3f, D %.1f. Is it blocked, or are the current gains unstable?",
+                i, gains.p, gains.i, gains.d);
+        }
+        else
+        {
+            sendQueuedDebugLog("PID calibration of handle %i canceled, kept the previous gains", i);
+        }
+
+        portENTER_CRITICAL(&s_serialMutex);
+        sendMagicNumber();
+        sendHeader(PID_CALIBRATION_ENDED, 14); // index, result, 3 floats
+        sendUInt8(i);
+        sendUInt8(result == Panto::PidCalibrated ? 0 : result == Panto::PidCalibrationFailed ? 1 : 2);
+        sendFloat(gains.p);
+        sendFloat(gains.i);
+        sendFloat(gains.d);
+        portEXIT_CRITICAL(&s_serialMutex);
+    }
+}
 
 void DPSerial::processDebugLogQueue()
 {
@@ -749,6 +1002,11 @@ void DPSerial::receive()
         if (s_header.PacketId != s_expectedPacketId)
         {
             sendInvalidPacketId(s_expectedPacketId, s_header.PacketId);
+            // drop the payload, coordinates in it could otherwise be read as a magic number
+            for (auto i = 0; i < s_header.PayloadSize; ++i)
+            {
+                Serial.read();
+            }
             return;
         }
 

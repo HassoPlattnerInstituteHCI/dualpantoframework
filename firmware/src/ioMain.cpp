@@ -27,6 +27,9 @@ void ioLoop()
     if (connected && sendLimiter.step())
     {
         DPSerial::sendPosition();
+        DPSerial::sendGraphStateChanges();
+        DPSerial::sendMoveResults();
+        DPSerial::sendPidCalibrationResults();
     }
     PERFMON_STOP("[b] Send positions");
     

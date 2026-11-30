@@ -92,6 +92,14 @@ private:
     static void receiveFreeze();
     static void receiveFree();
     static void receiveSpeedControl();
+    static void receiveCalibratePid();
+    static void receiveCreateGraph();
+    static void receiveAddGraphNodes();
+    static void receiveAddGraphEdges();
+    static void receiveRemoveGraph();
+    static void receiveEnableGraph();
+    static void receiveDisableGraph();
+    static void receiveSetGraphSinks();
 
     // map of receive handlers
     static std::map<MessageType, ReceiveHandler> s_receiveHandlers;
@@ -106,7 +114,10 @@ public:
 
     // send
     static void sendPosition();
-    static void sendTransitionEnded(uint8_t panto);
+    static void sendGraphStateChanges();
+    static void sendTransitionEnded(uint8_t panto, uint8_t result);
+    static void sendMoveResults();
+    static void sendPidCalibrationResults();
     static void sendInstantDebugLog(const char *message, ...);
     static void sendQueuedDebugLog(const char *message, ...);
     static void processDebugLogQueue();
