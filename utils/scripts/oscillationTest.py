@@ -6,7 +6,9 @@ Physical oscillation test on the device, without Unity. Drives the handles itsel
                                              [--tests move,hold,wall] [--plot]
 
 Tests (all handles one after another, the other handle is free):
+- pid: runs the PID calibration of the linkage motors (0xAB, up to about 4 minutes), which saves its result.
 - calibrate: moves to the center and runs the contact calibration (0xAD), which saves its result on the device.
+  The two are independent: PID is for moves, contact for walls and the freeze. pid,calibrate runs both.
 - move: moves to a list of targets (--targets) and reports per move the result, duration, overshoot past the target,
         the oscillation while settling and how far the handle drifts after the motors are released.
 - hold: moves to the center and freezes the handle there (0xA8). Freezing holds the handle with the force path
@@ -44,6 +46,8 @@ DISABLE_OBSTACLE = 0xA4
 CONTACT_PARAMETERS = 0xAC
 PID = 0x91
 CALIBRATE_CONTACT = 0xAD
+CALIBRATE_PID = 0xAB
+PID_CALIBRATION_ENDED = 0x94
 CONTACT_CALIBRATION_ENDED = 0x95
 CONTACT_RESULTS = {0: "calibrated", 1: "failed", 2: "canceled"}
 
@@ -66,8 +70,10 @@ class Recorder:
         # (time, panto, frames, position spread, speed rms, speed max, added damping avg, added damping max)
         self.contact = []
         self.contact_calibrations = []  # (time, panto, result, stiffness, damping)
+        self.pid_calibrations = []  # (time, panto, result, p, i, d)
         session.handlers = {POSITION: self.on_position, TRANSITION_ENDED: self.on_transition,
-                            CONTACT_CALIBRATION_ENDED: self.on_contact_calibration}
+                            CONTACT_CALIBRATION_ENDED: self.on_contact_calibration,
+                            PID_CALIBRATION_ENDED: self.on_pid_calibration}
         self.log_handler = None
 
     def now(self):
@@ -84,6 +90,11 @@ class Recorder:
         panto, result = payload[0], payload[1]
         stiffness, damping = struct.unpack(">2f", payload[2:10])
         self.contact_calibrations.append((self.now(), panto, result, stiffness, damping))
+
+    def on_pid_calibration(self, payload):
+        panto, result = payload[0], payload[1]
+        p, i, d = struct.unpack(">3f", payload[2:14])
+        self.pid_calibrations.append((self.now(), panto, result, p, i, d))
 
     def on_transition(self, payload):
         self.transitions.append((self.now(), payload[0], payload[1] if len(payload) > 1 else 0))
@@ -393,6 +404,27 @@ def device_contact_stats(recorder, panto, start, end):
     }
 
 
+def test_pid(recorder, session, log, panto, problems, timeout=600):
+    """0xAB, the firmware moves the handle to the middle itself and logs every trial. Takes up to about 4 minutes."""
+    started = recorder.now()
+    session.device.send(CALIBRATE_PID, bytes([panto]))
+    end = time.time() + timeout
+    while time.time() < end:
+        recorder.wait(0.1)
+        results = [c for c in recorder.pid_calibrations if c[1] == panto and c[0] >= started]
+        if results:
+            _, _, result, p, i, d = results[0]
+            name = CONTACT_RESULTS.get(result, result)
+            log("handle %i PID calibration %s after %.0f s: P %.3f, I %.3f, D %.1f"
+                % (panto, name, recorder.now() - started, p, i, d))
+            if result != 0:
+                problems.append("handle %i: PID calibration %s" % (panto, name))
+            return {"result": name, "p": p, "i": i, "d": d, "duration": round(recorder.now() - started)}
+    problems.append("handle %i: no PID calibration result" % panto)
+    session.send_tracked(FREE, bytes([panto]))
+    return {}
+
+
 def test_calibrate(recorder, session, log, panto, center, problems):
     """0xAD at the center, the firmware logs every level."""
     ended, _ = move(recorder, session, log, panto, center)
@@ -579,7 +611,8 @@ def main():
     parser.add_argument("--port", default="/dev/cu.SLAB_USBtoUART")
     parser.add_argument("--panto", type=int, default=0xFF, help="0, 1 or 255 for both")
     parser.add_argument("--tests", default="move,hold,wall",
-                        help="comma separated: calibrate (contact calibration, 0xAD), move, hold, wall, push, random")
+                        help="comma separated: pid (PID calibration, 0xAB), calibrate (contact calibration, 0xAD), "
+                             "move, hold, wall, push, random")
     parser.add_argument("--center", default="0,-100", help="x,y in mm, for hold, wall and as the middle of the moves")
     parser.add_argument("--targets", default="0,-100;-40,-100;40,-100;0,-140;0,-70;-30,-130;30,-130;0,-100",
                         help="move targets x,y;x,y;... in mm")
@@ -682,6 +715,8 @@ def main():
 
         for panto in pantos:
             handle = summary["handles"].setdefault(panto, {})
+            if "pid" in tests:
+                handle["pid"] = test_pid(recorder, session, log, panto, problems)
             if "calibrate" in tests:
                 handle["calibrate"] = test_calibrate(recorder, session, log, panto, center, problems)
             if "move" in tests:

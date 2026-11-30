@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "hardware/handleMove.hpp"
 #include "utils/vector.hpp"
 
@@ -19,8 +21,13 @@ down by a step factor and keeps a candidate only if it is clearly better than th
 gains finds nothing better, the step gets smaller, until it drops below c_minStep or c_maxTrials is used up.
 
 A trial is aborted as soon as the handle left the path or oscillated too much. The handle then returns to the center
-with the best gains before the next candidate is tried. If the initial gains already fail, the tuning fails, since there
-is nothing known to be safe to fall back to.
+with the best gains before the next candidate is tried. That return can fail while the handle is still shaking from
+the aborted trial, so it is tried up to c_maxRecoverAttempts times. If it still fails, the tuning ends with the best
+gains so far, they completed a whole trial.
+
+The gains from the config can already be unstable on a handle. Then P and D are halved for the baseline, up to
+c_maxBaselineAttempts times, and the search starts from the first gains that complete the pattern. Only if none do,
+or the very first approach fails, the tuning fails.
 
 I is not tuned and stays as it is.
 */
@@ -53,6 +60,11 @@ private:
     static constexpr double c_moveSpeed = 2; // 1/s, so the tween takes 0.5 s
     static constexpr double c_approachSpeed = 15; // mm/s; starts near the closed position, where the linkage follows badly
     static constexpr int c_maxTrials = 20;
+    static constexpr int c_maxRecoverAttempts = 3;
+    // mm; the approach to the center only has to get close, friction often keeps it from landing within 0.5 mm
+    static constexpr double c_approachTolerance = 3;
+    static constexpr int c_maxBaselineAttempts = 4;
+    static constexpr double c_baselineBackoff = 0.5;
     static constexpr double c_initialStep = 2;
     static constexpr double c_minStep = 1.2;
     static constexpr double c_minImprovement = 0.03; // relative; smaller ones are noise
@@ -85,6 +97,8 @@ private:
     int m_direction = 0; // 0 for up, 1 for down, 2 for done with this axis
     bool m_improvedThisRound = false;
     int m_trials = 0;
+    int m_recoverAttempts = 0;
+    int m_baselineAttempts = 0;
     Gains m_lastTrialGains = {0, 0, 0};
     double m_lastTrialScore = 0;
     int m_moveIndex = 0;
@@ -100,6 +114,7 @@ private:
     double m_trackingError = 0; // integrated over the tween, mm * s
     double m_overshoot = 0;
     double m_traveled = 0;
+    Vector2D m_lastPosition = Vector2D(NAN, NAN);
 
     static double clamp(double value, double min, double max);
     double moveCost(HandleMove::Status status) const;

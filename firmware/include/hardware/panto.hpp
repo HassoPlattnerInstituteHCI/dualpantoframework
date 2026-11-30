@@ -145,7 +145,9 @@ private:
     portMUX_TYPE m_moveMutex = portMUX_INITIALIZER_UNLOCKED;
 
     // The PID calibration drives the moves itself, only the physics task touches m_tuner.
-    static constexpr double c_pidCalibrationCenterDistance = 0.5; // times the mean arm reach, from the bases
+    // times the mean arm reach, from the bases. At half of it the handle is close to the folded linkage, where it
+    // follows the motors badly, and even good gains failed there.
+    static constexpr double c_pidCalibrationCenterDistance = 1.0;
     static constexpr double c_pidCalibrationAmplitude = 0.12; // times the mean arm reach
     PidTuner m_tuner;
     PidCalibrationResult m_pidCalibrationResult = NoPidCalibrationResult;

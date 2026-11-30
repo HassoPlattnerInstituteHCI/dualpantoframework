@@ -198,18 +198,96 @@ static void testFailsWhenTheInitialGainsAreUnstable()
     CHECK(std::fabs(1 / speed - 50.0 / 15) < 1e-9); // 15 mm/s
     tuner.moveEnded(HandleMove::Landed);
 
-    // the baseline trial oscillates
-    CHECK(tuner.nextMove(c_center, target, speed));
-    CHECK((target - Vector2D(25, -100)).length() < 1e-9);
-    auto stable = true;
-    for (auto frame = 0; frame < 100 && stable; ++frame)
+    // the baseline trial oscillates, also with softer gains every time
+    for (auto attempt = 0; attempt < 4; ++attempt)
     {
-        stable = tuner.sample(Vector2D(frame % 2 ? 0 : 25, -100), c_center, c_dt);
+        if (attempt > 0)
+        {
+            // back to the center with the softer gains
+            CHECK(tuner.nextMove(Vector2D(10, -100), target, speed));
+            CHECK((target - c_center).length() < 1e-9);
+            tuner.moveEnded(HandleMove::Landed);
+        }
+        CHECK(tuner.nextMove(c_center, target, speed));
+        CHECK((target - Vector2D(25, -100)).length() < 1e-9);
+        auto stable = true;
+        for (auto frame = 0; frame < 100 && stable; ++frame)
+        {
+            stable = tuner.sample(Vector2D(frame % 2 ? 0 : 25, -100), c_center, c_dt);
+        }
+        CHECK(!stable);
+        tuner.moveEnded(HandleMove::Deviated);
     }
-    CHECK(!stable);
-    tuner.moveEnded(HandleMove::Deviated);
     CHECK(tuner.status() == PidTuner::Failed);
     CHECK(!tuner.nextMove(c_center, target, speed));
+}
+
+// the config gains are unstable on this handle, halved ones aren't: the search starts from those
+static void testFallsBackToSofterBaseline()
+{
+    PidTuner tuner;
+    tuner.start({6, 0, 2000}, c_center, c_amplitude);
+    Vector2D target;
+    double speed;
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Landed);
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Deviated);
+    CHECK(tuner.active());
+
+    // back to the center, already with the softer gains
+    CHECK(tuner.nextMove(Vector2D(10, -100), target, speed));
+    CHECK(tuner.gains().p == 3);
+    CHECK(tuner.gains().d == 1000);
+    tuner.moveEnded(HandleMove::Landed);
+    for (auto move = 0; move < 10; ++move)
+    {
+        CHECK(tuner.nextMove(c_center, target, speed));
+        CHECK(tuner.gains().p == 3);
+        tuner.sample(target, target, 0.6);
+        tuner.moveEnded(HandleMove::Landed);
+    }
+    CHECK(tuner.active());
+    CHECK(tuner.best().p == 3);
+    CHECK(tuner.best().d == 1000);
+    CHECK(tuner.initial().p == 6);
+}
+
+// a better candidate completed a trial, later the handle can't get back to the center: keep the better one
+static void testKeepsBestWhenRecoverFails()
+{
+    PidTuner tuner;
+    tuner.start({6, 0, 2000}, c_center, c_amplitude);
+    Vector2D target;
+    double speed;
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Landed);
+    // baseline: every move needs a while to settle
+    for (auto move = 0; move < 10; ++move)
+    {
+        tuner.nextMove(c_center, target, speed);
+        tuner.sample(target + Vector2D(1, 0), target, 1.5);
+        tuner.moveEnded(HandleMove::Landed);
+    }
+    // the first candidate (P 12) lands right away: clearly better
+    for (auto move = 0; move < 10; ++move)
+    {
+        tuner.nextMove(c_center, target, speed);
+        CHECK(tuner.gains().p == 12);
+        tuner.sample(target, target, 0.6);
+        tuner.moveEnded(HandleMove::Landed);
+    }
+    CHECK(tuner.best().p == 12);
+    // the next candidate is unstable, and the handle can't get back to the center
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Deviated);
+    for (auto attempt = 0; attempt < 3; ++attempt)
+    {
+        tuner.nextMove(Vector2D(30, -100), target, speed);
+        tuner.moveEnded(HandleMove::TimedOut);
+    }
+    CHECK(tuner.status() == PidTuner::Finished);
+    CHECK(tuner.best().p == 12);
 }
 
 static void testAbortedTrialRecovers()
@@ -250,6 +328,73 @@ static void testAbortedTrialRecovers()
     CHECK(tuner.best().p == 6);
 }
 
+// returning to the center after an aborted trial can fail while the handle still shakes, it is tried again
+static void testRecoverIsRetried()
+{
+    PidTuner tuner;
+    tuner.start({6, 0, 2000}, c_center, c_amplitude);
+    Vector2D target;
+    double speed;
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Landed);
+    for (auto move = 0; move < 10; ++move)
+    {
+        tuner.nextMove(c_center, target, speed);
+        tuner.sample(target, target, 0.6);
+        tuner.moveEnded(HandleMove::Landed);
+    }
+    // the first candidate is unstable
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Deviated);
+
+    // two returns fail, the third one lands: the tuning goes on
+    for (auto attempt = 0; attempt < 2; ++attempt)
+    {
+        CHECK(tuner.nextMove(Vector2D(30, -100), target, speed));
+        CHECK((target - c_center).length() < 1e-9);
+        tuner.moveEnded(HandleMove::TimedOut);
+        CHECK(tuner.active());
+    }
+    CHECK(tuner.nextMove(Vector2D(30, -100), target, speed));
+    tuner.moveEnded(HandleMove::Landed);
+    CHECK(tuner.active());
+    CHECK(tuner.nextMove(c_center, target, speed));
+    CHECK(tuner.gains().p == 3);
+
+    // after another unstable candidate, three failed returns end it, with the best gains so far
+    tuner.moveEnded(HandleMove::Deviated);
+    for (auto attempt = 0; attempt < 3; ++attempt)
+    {
+        tuner.nextMove(Vector2D(30, -100), target, speed);
+        tuner.moveEnded(HandleMove::TimedOut);
+    }
+    CHECK(tuner.status() == PidTuner::Finished);
+    CHECK(tuner.best().p == 6);
+}
+
+// friction keeps the handle from landing within 0.5 mm, but it is close to the center: the pattern can start
+static void testApproachTimedOutCloseToTheCenterIsEnough()
+{
+    PidTuner tuner;
+    tuner.start({6, 0, 2000}, c_center, c_amplitude);
+    Vector2D target;
+    double speed;
+    tuner.nextMove(Vector2D(0, -20), target, speed);
+    tuner.sample(c_center + Vector2D(0, 1.5), c_center, 0.01);
+    tuner.moveEnded(HandleMove::TimedOut);
+    CHECK(tuner.active());
+    CHECK(tuner.nextMove(c_center + Vector2D(0, 1.5), target, speed));
+    CHECK((target - Vector2D(25, -100)).length() < 1e-9);
+
+    // too far off is still a failed approach
+    PidTuner far;
+    far.start({6, 0, 2000}, c_center, c_amplitude);
+    far.nextMove(Vector2D(0, -20), target, speed);
+    far.sample(c_center + Vector2D(0, 10), c_center, 0.01);
+    far.moveEnded(HandleMove::TimedOut);
+    CHECK(far.status() == PidTuner::Failed);
+}
+
 static void testCancel()
 {
     PidTuner tuner;
@@ -282,6 +427,10 @@ int main()
     testFailsWhenTheApproachFails();
     testFailsWhenTheInitialGainsAreUnstable();
     testAbortedTrialRecovers();
+    testRecoverIsRetried();
+    testApproachTimedOutCloseToTheCenterIsEnough();
+    testFallsBackToSofterBaseline();
+    testKeepsBestWhenRecoverFails();
     testCancel();
     testGainsStayInBoundsAtTheEdge();
 

@@ -32,6 +32,8 @@ void PidTuner::start(Gains initial, Vector2D center, double amplitude)
     m_direction = 0;
     m_improvedThisRound = false;
     m_trials = 0;
+    m_recoverAttempts = 0;
+    m_baselineAttempts = 0;
     m_moveIndex = 0;
     m_trialCost = 0;
     m_moveRunning = false;
@@ -79,6 +81,7 @@ bool PidTuner::nextMove(Vector2D handlePosition, Vector2D& target, double& speed
     m_lastCounted = handlePosition;
     m_tweenDuration = 1 / speed;
     m_moveTime = 0;
+    m_lastPosition = handlePosition;
     m_lastOutsideTime = 0;
     m_trackingError = 0;
     m_overshoot = 0;
@@ -102,6 +105,7 @@ bool PidTuner::sample(Vector2D handlePosition, Vector2D reference, double dt)
     {
         return true;
     }
+    m_lastPosition = handlePosition;
 
     if (m_moveTime <= m_tweenDuration)
     {
@@ -156,12 +160,21 @@ void PidTuner::moveEnded(HandleMove::Status status)
 
     if (m_phase != Trial)
     {
-        if (status != HandleMove::Landed)
+        // timed out close to the center is good enough to start the pattern from
+        const auto closeEnough = status == HandleMove::TimedOut &&
+            (m_lastPosition - m_center).length() <= c_approachTolerance;
+        if (status != HandleMove::Landed && !closeEnough)
         {
-            // can't even get to the center with gains known to work
-            m_status = Failed;
+            if (m_phase == Recover && ++m_recoverAttempts < c_maxRecoverAttempts)
+            {
+                // still shaking from the aborted trial, try again
+                return;
+            }
+            // can't get back to the center. The best gains completed a whole trial, they are kept if there are any
+            m_status = m_hasBaseline ? Finished : Failed;
             return;
         }
+        m_recoverAttempts = 0;
         m_phase = Trial;
         m_moveIndex = 0;
         m_trialCost = 0;
@@ -190,7 +203,19 @@ void PidTuner::finishTrial(double cost, bool aborted)
     {
         if (aborted)
         {
-            m_status = Failed;
+            if (++m_baselineAttempts >= c_maxBaselineAttempts)
+            {
+                m_status = Failed;
+                return;
+            }
+            // the gains from the config are unstable on this handle: try softer ones as the starting point.
+            // Back to the center with them, they are all there is.
+            m_candidate.p = clamp(m_candidate.p * c_baselineBackoff, c_minP, c_maxP);
+            m_candidate.d = clamp(m_candidate.d * c_baselineBackoff, c_minD, c_maxD);
+            m_best = m_candidate;
+            m_moveIndex = 0;
+            m_trialCost = 0;
+            m_phase = Recover;
             return;
         }
         m_hasBaseline = true;

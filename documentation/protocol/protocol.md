@@ -52,6 +52,7 @@ The available values for messages from the framework to the hardware are:
   - [0x93 Transition ended](#0x93-transition-ended) - This message reports that a move has ended, and whether the handle landed, the move timed out or the handle left its path.
   - [0x94 PID calibration ended](#0x94-PID-calibration-ended) - This message reports the result of a PID calibration and the gains now in use.
   - [0x95 Contact calibration ended](#0x95-Contact-calibration-ended) - This message reports the result of a contact calibration and the stiffness and damping now in use.
+  - [0x96 Homing ended](#0x96-Homing-ended) - This message reports the result of a homing request.
   - [0xA0 Create obstacle](#0xA0-Create-obstacle) - This message specifies an obstacle to be added to one or both handles. Note: The obstacle isn't enabled automatically after creation. An enable message is required to enable it.
   - [0xA1 Add to obstacle](#0xA1-Add-to-obstacle) - This message specifies positions to be appended to an obstacle.
   - [0xA2 Remove obstacle](#0xA2-Remove-obstacle) - This message specifies an obstacle to remove.
@@ -66,6 +67,7 @@ The available values for messages from the framework to the hardware are:
   - [0xAB Calibrate PID](#0xAB-Calibrate-PID) - This message starts the automatic tuning of the linkage motors' PID gains.
   - [0xAC Contact parameters](#0xAC-Contact-parameters) - This message sets the stiffness and damping of walls and the freeze for one or both handles.
   - [0xAD Calibrate contact](#0xAD-Calibrate-contact) - This message starts the automatic search for the stiffness and damping of walls and the freeze that a handle holds without oscillating.
+  - [0xAE Home](#0xAE-Home) - This message starts the homing of one or both handles (not implemented in the firmware yet).
 - 0xB0 to 0xBF - Haptic graph messages (see [Haptic graphs](#Haptic-graphs))
   - [0xB0 Create graph](#0xB0-Create-graph) - This message creates an empty graph. Note: The graph isn't enabled automatically after creation.
   - [0xB1 Add graph nodes](#0xB1-Add-graph-nodes) - This message adds nodes to a graph.
@@ -353,7 +355,7 @@ This message is sent once a PID calibration started with [0xAB Calibrate PID](#0
 Available result values:
 
 - 0x00 Calibrated: the gains were tuned, are in use and are saved on the device. They are also used after a restart, instead of the ones from the hardware config.
-- 0x01 Failed: the handle couldn't reach the center of the test pattern, or already the gains from before were unstable. These gains are kept.
+- 0x01 Failed: the handle couldn't reach the center of the test pattern, or no gains completed the test pattern, not even the gains from before halved three times. The gains from before are kept.
 - 0x02 Canceled: another motor, freeze or free message, or another calibration request, arrived during the calibration. The gains from before are kept.
 
 Example message:
@@ -389,6 +391,27 @@ Example message:
 00       // result: 0x00 for calibrated
 FFFFFFFF // stiffness
 FFFFFFFF // damping
+```
+
+### 0x96 Homing ended
+
+This message is sent once a homing started with [0xAE Home](#0xAE-Home) has ended. It contains the pantograph index and the result, both encoded as an 8 bit unsigned integer. A request for both handles (0xFF) is answered with one message per handle.
+
+Available result values:
+
+- 0x00 Homed: the handle found its reference position.
+- 0x01 Failed: the handle couldn't find its reference position.
+- 0x02 Canceled: another motor, freeze or free message arrived during the homing.
+- 0x03 Not supported: this firmware can't home yet. The message is sent right after the request.
+
+Example message:
+```
+4450     // magic number
+96       // message type: homing ended
+00       // packet ID: not utilized
+0002     // payload length: 1 byte for index, 1 for result
+00       // panto index: 0x00 for me handle
+03       // result: 0x03 for not supported
 ```
 
 ### 0xA0 Create obstacle
@@ -547,7 +570,9 @@ AA       // message type: set speed contol
 
 This message starts the automatic tuning of the P and D gains of the linkage motors of one or both handles. It contains the pantograph index, encoded as an 8 bit unsigned integer. 0xFF calibrates both handles at the same time.
 
-The handle first moves to the middle of its workspace (half of the mean arm reach in front of the motors). Then it repeatedly runs a pattern of test moves out and back in four directions (about 12 % of the arm reach, around 24 mm), each time with other gains, and scores how far it lags behind, how long it takes to settle on the target, how far it overshoots and how much it oscillates. Starting from the current gains, P and D are scaled up and down, keeping changes that are clearly better, with smaller and smaller steps. This takes up to 20 rounds of about 10 seconds each, so up to about 4 minutes. I isn't tuned.
+The handle first moves to the middle of its workspace (one mean arm reach in front of the motors, about 100 mm). Then it repeatedly runs a pattern of test moves out and back in four directions (about 12 % of the arm reach, around 24 mm), each time with other gains, and scores how far it lags behind, how long it takes to settle on the target, how far it overshoots and how much it oscillates. Starting from the current gains, P and D are scaled up and down, keeping changes that are clearly better, with smaller and smaller steps. This takes up to 20 rounds of about 10 seconds each, so up to about 4 minutes. I isn't tuned.
+
+If the current gains already make the handle oscillate, P and D are halved (up to three times) until the pattern runs through, and the search starts from there. After a round that made the handle oscillate, it returns to the center with the best gains, up to three attempts. If it still can't, the calibration ends with the best gains so far, since they completed the whole pattern.
 
 - Don't hold the handle during the calibration, and keep the workspace clear. Obstacles and graphs should be disabled.
 - Any motor, freeze or free message cancels the calibration.
@@ -610,6 +635,21 @@ Example message:
 ```
 4450     // magic number
 AD       // message type: calibrate contact
+00       // packet ID: not utilized
+0001     // payload length: 1 byte for index
+FF       // panto index: 0xFF for both handles
+```
+
+### 0xAE Home
+
+This message starts the homing of one or both handles: the handle moves to its reference position, so that the position is known before other calibrations. It contains the pantograph index, encoded as an 8 bit unsigned integer. 0xFF homes both handles.
+
+The homing itself isn't implemented in the firmware yet: every request is answered right away with [0x96 Homing ended](#0x96-Homing-ended) and the result 0x03 not supported. Firmware older than this message doesn't answer at all.
+
+Example message:
+```
+4450     // magic number
+AE       // message type: home
 00       // packet ID: not utilized
 0001     // payload length: 1 byte for index
 FF       // panto index: 0xFF for both handles
