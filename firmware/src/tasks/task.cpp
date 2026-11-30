@@ -7,7 +7,8 @@
 #include "utils/performanceMonitor.hpp"
 #include "utils/serial.hpp"
 
-std::map<const char*, uint32_t> Task::s_fpsMap;
+std::map<const char*, Task::LoopStats> Task::s_statsMap;
+std::mutex Task::s_statsMutex;
 FramerateLimiter loggingLimiter = FramerateLimiter::fromSeconds(1);
 
 void Task::taskLoop(void* parameters)
@@ -36,25 +37,43 @@ loopLabel:
 inline void Task::initFps()
 {
     m_fpsCalcLimiter.reset();
-    m_loopCount = 0;
+    m_loopStatistics.start(FramerateLimiter::now());
 };
 
 inline void Task::checkFps()
 {
-    ++m_loopCount;
+    m_loopStatistics.loopEnded(FramerateLimiter::now());
+
     if (m_fpsCalcLimiter.step())
     {
-        s_fpsMap[m_name] = m_loopCount * 1000 / m_fpsInterval;
-        m_loopCount = 0;
+        const auto result = m_loopStatistics.take();
+        const LoopStats stats = {
+            result.loops * 1000 / m_fpsInterval,
+            result.periodMin,
+            result.periodAvg,
+            result.periodMax};
+
+        std::map<const char*, LoopStats> allStats;
+        {
+            std::lock_guard<std::mutex> lock(s_statsMutex);
+            s_statsMap[m_name] = stats;
+            if (m_logFps)
+            {
+                allStats = s_statsMap;
+            }
+        }
 
         if(m_logFps && loggingLimiter.step())
         {
-            for(const auto& entry : s_fpsMap)
+            for(const auto& entry : allStats)
             {
                 DPSerial::sendQueuedDebugLog(
-                    "Task %s: fps: %i",
+                    "Task %s: fps: %u, loop period us min/avg/max: %u/%u/%u",
                     entry.first,
-                    entry.second);
+                    entry.second.fps,
+                    entry.second.periodMin,
+                    entry.second.periodAvg,
+                    entry.second.periodMax);
             }
 
             if(ESP.getHeapSize() != 0){

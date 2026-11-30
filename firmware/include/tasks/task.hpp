@@ -2,8 +2,10 @@
 
 #include <Arduino.h>
 #include <map>
+#include <mutex>
 
 #include "utils/framerateLimiter.hpp"
+#include "utils/loopStatistics.hpp"
 #include "tasks/taskFunction.hpp"
 
 class Task
@@ -29,9 +31,18 @@ private:
     // fps counter data
     uint32_t m_fpsInterval;
     FramerateLimiter m_fpsCalcLimiter;
-    uint32_t m_loopCount;
-    static std::map<const char*, uint32_t> s_fpsMap;
-    bool m_logFps;
+    LoopStatistics m_loopStatistics;
+    struct LoopStats
+    {
+        uint32_t fps;
+        uint32_t periodMin;
+        uint32_t periodAvg;
+        uint32_t periodMax;
+    };
+    // written by every task, read by the logging one
+    static std::map<const char*, LoopStats> s_statsMap;
+    static std::mutex s_statsMutex;
+    bool m_logFps = false;
 
     // fps counter funcs
     inline void initFps();

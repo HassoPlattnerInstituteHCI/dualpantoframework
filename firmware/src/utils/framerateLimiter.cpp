@@ -1,19 +1,10 @@
 #include "utils/framerateLimiter.hpp"
 
-#include "utils/serial.hpp"
-
-uint64_t FramerateLimiter::s_period = 0;
-uint64_t FramerateLimiter::s_lastNow = 0;
+#include <esp_timer.h>
 
 uint64_t FramerateLimiter::now()
 {
-    uint64_t now = micros();
-    if(now < s_lastNow)
-    {
-        ++s_period;
-        DPSerial::sendQueuedDebugLog("FramerateLimiter: micros() rolled over.");
-    }
-    return s_period * c_periodLength + now;
+    return esp_timer_get_time();
 }
 
 FramerateLimiter::FramerateLimiter(uint64_t microseconds)
