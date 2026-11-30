@@ -179,22 +179,66 @@ void SPIEncoderChain::update(int channel)
 
     if(channel == 0) digitalWrite(c_hspiSsPin1, LOW);
     else if(channel == 1) digitalWrite(c_hspiSsPin2, LOW);
+    auto flagged = false;
     for(auto i = 0; i < m_values.size()/2; ++i)
     {
         buf = m_spi.transfer16(c_nop);
-        m_values[i + channel*2] = buf & c_dataMask;
-      //  Serial.printf("m_values%d\t%d\n", i, m_values[i + channel*2]);
-      //  Serial.println();
+        const auto index = i + channel * 2;
+        const SPIPacket packet(buf);
+        ++m_reads[index];
+        ++requests;
+        // a corrupted reading keeps the last valid value, it would otherwise jump the handle around
+        if (!packet.m_valid)
+        {
+            ++m_parityErrors[index];
+            ++errors;
+        }
+        else if (packet.m_flag)
+        {
+            ++m_flagErrors[index];
+            ++errors;
+            flagged = true;
+        }
+        else
+        {
+            m_values[index] = packet.m_data;
+        }
     }
     digitalWrite(c_hspiSsPin1, HIGH);
     digitalWrite(c_hspiSsPin2, HIGH);
 
     m_spi.endTransaction();
 
+    if (flagged)
+    {
+        clearErrorFlags(channel);
+    }
+
     for(int i=0; i < 4; i++){
         m_encoders[i].m_lastValidAngle = m_values[i];
         // DPSerial::sendQueuedDebugLog("zero %u reported=%u", m_zeros[i], m_encoders[i].m_lastValidAngle);
     }
+}
+
+void SPIEncoderChain::clearErrorFlags(int channel)
+{
+    const auto pin = channel == 0 ? c_hspiSsPin1 : c_hspiSsPin2;
+    m_spi.beginTransaction(m_settings);
+    // reading the error register clears it, the register content comes with the next frame and isn't needed
+    digitalWrite(pin, LOW);
+    for(auto i = 0; i < m_values.size()/2; ++i)
+    {
+        m_spi.transfer16(c_clearError);
+    }
+    digitalWrite(pin, HIGH);
+    delayMicroseconds(1);
+    digitalWrite(pin, LOW);
+    for(auto i = 0; i < m_values.size()/2; ++i)
+    {
+        m_spi.transfer16(c_nop);
+    }
+    digitalWrite(pin, HIGH);
+    m_spi.endTransaction();
 }
 
 void SPIEncoderChain::clearError()
@@ -323,7 +367,25 @@ uint32_t SPIEncoderChain::getRequests() {
     return requests;
 }
 
+uint32_t SPIEncoderChain::getReads(uint32_t index) {
+    return m_reads[index];
+}
+
+uint32_t SPIEncoderChain::getParityErrors(uint32_t index) {
+    return m_parityErrors[index];
+}
+
+uint32_t SPIEncoderChain::getFlagErrors(uint32_t index) {
+    return m_flagErrors[index];
+}
+
 void SPIEncoderChain::resetErrors() {
     errors = 0;
     requests = 0;
+    for (auto i = 0; i < 4; ++i)
+    {
+        m_reads[i] = 0;
+        m_parityErrors[i] = 0;
+        m_flagErrors[i] = 0;
+    }
 }

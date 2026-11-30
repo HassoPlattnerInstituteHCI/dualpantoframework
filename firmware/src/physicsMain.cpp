@@ -127,6 +127,20 @@ void physicsLoop()
     PERFMON_STOP("[c] Actuate motors");
 
     if(spiErrorLimiter.step()) {
+        #ifdef LINKAGE_ENCODER_USE_SPI
+        // only when there were errors, so the log doesn't fill up
+        if (spi->getErrors() > 0)
+        {
+            DPSerial::sendQueuedDebugLog(
+                "SPI errors (rejected readings) per encoder in the last second, parity/flag of reads: "
+                "0: %u/%u of %u, 1: %u/%u of %u, 2: %u/%u of %u, 3: %u/%u of %u",
+                spi->getParityErrors(0), spi->getFlagErrors(0), spi->getReads(0),
+                spi->getParityErrors(1), spi->getFlagErrors(1), spi->getReads(1),
+                spi->getParityErrors(2), spi->getFlagErrors(2), spi->getReads(2),
+                spi->getParityErrors(3), spi->getFlagErrors(3), spi->getReads(3));
+        }
+        spi->resetErrors();
+        #endif
         // DPSerial::sendQueuedDebugLog("SPI Errors: %i out of %i requests", spi->getErrors(), spi->getRequests());
         // for(int i=0; i < 2; i++){
         // DPSerial::sendQueuedDebugLog("Encoder Errors panto[0][%i]: %i out of %i requests",i,

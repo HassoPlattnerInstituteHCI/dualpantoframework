@@ -18,6 +18,12 @@ private:
     uint32_t errors = 0;
     uint32_t requests = 0;
     uint8_t m_maxTries = 4;
+    // per encoder, since the last resetErrors()
+    uint32_t m_reads[4] = {0, 0, 0, 0};
+    uint32_t m_parityErrors[4] = {0, 0, 0, 0};
+    uint32_t m_flagErrors[4] = {0, 0, 0, 0};
+    // the encoders keep their error flag until the error register is read
+    void clearErrorFlags(int channel);
     uint8_t m_currentTry = 0;
     // static const uint32_t c_hspiSsPin = 15;
 
@@ -44,6 +50,9 @@ public:
     void setPosition(std::vector<uint16_t> positions);
     uint32_t getErrors();
     uint32_t getRequests();
+    uint32_t getReads(uint32_t index);
+    uint32_t getParityErrors(uint32_t index);
+    uint32_t getFlagErrors(uint32_t index);
     void resetErrors();
     AngleAccessor getAngleAccessor(uint32_t index);
     void setZero(std::vector<uint16_t> newZero);

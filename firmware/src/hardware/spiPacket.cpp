@@ -28,6 +28,11 @@ bool SPIPacket::calcParity()
     return ((temp * 0b0000000100000001) >> 8) % 2;
 }
 
+bool SPIPacket::isValidResponse() const
+{
+    return m_valid && !m_flag;
+}
+
 bool SPIPacket::parityError()
 {
     return m_data & 0b100;

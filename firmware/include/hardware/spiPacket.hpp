@@ -16,6 +16,8 @@ struct SPIPacket
     SPIPacket(uint16_t transmisson);
     SPIPacket() = default;
     bool calcParity();
+    // a response to a read: the parity is right and the encoder didn't flag an error, so the data can be used
+    bool isValidResponse() const;
     bool parityError();
     bool commandInvalidError();
     bool framingError();
