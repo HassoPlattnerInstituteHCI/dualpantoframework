@@ -63,6 +63,7 @@ The available values for messages from the framework to the hardware are:
   - [0xA9 Free](#0xA9-Free) - Free the handle
   - [0xAA Set Speed Control](#0xAA-SpeedControl) - Enable or disable speed control with different configuration options
   - [0xAB Calibrate PID](#0xAB-Calibrate-PID) - This message starts the automatic tuning of the linkage motors' PID gains.
+  - [0xAC Contact parameters](#0xAC-Contact-parameters) - This message sets the stiffness and damping of walls and the freeze for one or both handles.
 - 0xB0 to 0xBF - Haptic graph messages (see [Haptic graphs](#Haptic-graphs))
   - [0xB0 Create graph](#0xB0-Create-graph) - This message creates an empty graph. Note: The graph isn't enabled automatically after creation.
   - [0xB1 Add graph nodes](#0xB1-Add-graph-nodes) - This message adds nodes to a graph.
@@ -536,6 +537,30 @@ AB       // message type: calibrate PID
 00       // packet ID: not utilized
 0001     // payload length: 1 byte for index
 FF       // panto index: 0xFF for both handles
+```
+
+### 0xAC Contact parameters
+
+This message sets how walls, passable obstacles, rails and the [freeze](#0xA8-Freeze) feel on one or both handles. The handles of a device can differ (motors, friction, play), so a contact that is stable on one handle can oscillate on the other. It contains the pantograph index, encoded as an 8 bit unsigned integer (0xFF for both handles), followed by three values, each encoded as a 32 bit float:
+
+- Stiffness: force per mm the handle is in the wall or away from the frozen position. The spring stops growing at 1.5 mm, beyond that the force stays the same.
+- Damping: force per mm/s of handle velocity. In a wall only the velocity across the wall is damped, sliding along it isn't, and the wall never pulls the handle in.
+- Max added damping: force per mm/s the passivity controller may add at most. It counts the energy of a contact and adds damping only when the contact is about to give the handle more energy than it stored, which is what makes a handle oscillate. 0 switches it off.
+
+A negative value (or NaN) sets that value back to the hardware config (forcePidFactor P and forceDamping), the max added damping back to its default of 0.02. The values are used until the next restart and aren't saved on the device. Haptic graphs have their own gains, see [0xB0 Create graph](#0xB0-Create-graph).
+
+While a handle is in contact, the firmware writes a debug log every 0.5 s, measured at the full frame rate: the spread of the position (0 for a handle that holds still), the speed and the damping the passivity controller added. This is meant for tuning, for example with utils/scripts/oscillationTest.py.
+
+Example message for a softer contact on the it handle, with the default damping:
+```
+4450     // magic number
+AC       // message type: contact parameters
+01       // packet ID: tracked, this message changes the state
+000D     // payload length: 1 byte for index, 3*4 for values
+01       // panto index: 0x01 for it handle
+3E800000 // stiffness: 0.25
+BF800000 // damping: -1, the hardware config
+BF800000 // max added damping: -1, the default
 ```
 
 ### Haptic graphs

@@ -31,8 +31,7 @@ Vector2D PassivityController::update(Vector2D force, Vector2D position, Vector2D
     {
         // slow, the deficit is taken out over several frames instead of with one jolt once the handle speeds up
         const auto minSpeedSquared = static_cast<double>(c_minSpeed) * c_minSpeed;
-        m_addedDamping = std::min(-available / (std::max(speedSquared, minSpeedSquared) * dt),
-            static_cast<double>(c_maxDamping));
+        m_addedDamping = std::min(-available / (std::max(speedSquared, minSpeedSquared) * dt), m_maxDamping);
         result = force - velocity * m_addedDamping;
         // what the damping takes out, counted now: its movement is only seen later, and it isn't in the history
         m_balance += m_addedDamping * speedSquared * dt;
@@ -61,4 +60,9 @@ void PassivityController::reset()
 double PassivityController::addedDamping() const
 {
     return m_addedDamping;
+}
+
+void PassivityController::setMaxDamping(double maxDamping)
+{
+    m_maxDamping = maxDamping >= 0 ? maxDamping : static_cast<double>(c_maxDamping);
 }

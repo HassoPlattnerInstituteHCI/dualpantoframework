@@ -33,6 +33,7 @@ enum MessageType
     FREE = 0xA9,
     SPEED_CONTROL = 0xAA,
     CALIBRATE_PID = 0xAB,
+    CONTACT_PARAMETERS = 0xAC,
     CREATE_GRAPH = 0xB0,
     ADD_GRAPH_NODES = 0xB1,
     ADD_GRAPH_EDGES = 0xB2,

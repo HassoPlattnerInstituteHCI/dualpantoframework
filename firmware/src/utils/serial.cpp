@@ -37,6 +37,7 @@ std::map<MessageType, ReceiveHandler>
         {FREE, DPSerial::receiveFree},
         {SPEED_CONTROL, DPSerial::receiveSpeedControl},
         {CALIBRATE_PID, DPSerial::receiveCalibratePid},
+        {CONTACT_PARAMETERS, DPSerial::receiveContactParameters},
         {CREATE_GRAPH, DPSerial::receiveCreateGraph},
         {ADD_GRAPH_NODES, DPSerial::receiveAddGraphNodes},
         {ADD_GRAPH_EDGES, DPSerial::receiveAddGraphEdges},
@@ -505,6 +506,25 @@ void DPSerial::receiveFreeze()
             pantos[i].setTarget(target, 0);
             pantos[i].setRotation(pantos[i].getRotation());
             pantos[i].setIsFrozen(true);
+        }
+    }
+}
+
+void DPSerial::receiveContactParameters()
+{
+    const auto pantoIndex = receiveUInt8();
+    const auto stiffness = receiveFloat();
+    const auto damping = receiveFloat();
+    const auto maxAddedDamping = receiveFloat();
+    for (auto i = 0; i < pantoPhysics.size(); ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            const auto godObject = pantoPhysics[i].godObject();
+            godObject->setContactParameters(stiffness, damping, maxAddedDamping);
+            sendQueuedDebugLog(
+                "Contact parameters of handle %i: stiffness %.3f, damping %.4f, max added damping %.4f (negative: default)",
+                i, godObject->contactStiffness(), godObject->contactDamping(), godObject->maxAddedDamping());
         }
     }
 }

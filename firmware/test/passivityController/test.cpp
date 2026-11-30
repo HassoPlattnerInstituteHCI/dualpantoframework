@@ -131,8 +131,23 @@ static void testInvalidInputIsPassedThrough()
     CHECK(force.x == 1);
 }
 
+static void testMaxDampingZeroSwitchesItOff()
+{
+    PassivityController controller(0);
+    controller.setMaxDamping(0);
+    controller.update(Vector2D(1, 0), Vector2D(0, 0), Vector2D(100, 0), 0, dt);
+    const auto force = controller.update(Vector2D(1, 0), Vector2D(0.1, 0), Vector2D(100, 0), 0, dt);
+    CHECK(controller.addedDamping() == 0);
+    CHECK(force.x == 1);
+    // negative goes back to the default
+    controller.setMaxDamping(-1);
+    controller.update(Vector2D(1, 0), Vector2D(0.2, 0), Vector2D(100, 0), 0, dt);
+    CHECK(controller.addedDamping() > 0);
+}
+
 int main()
 {
+    testMaxDampingZeroSwitchesItOff();
     testSlowSpringIsHardlyTouched();
     testDelayedSpringOscillatesWithoutIt();
     testPassivityStopsIt();

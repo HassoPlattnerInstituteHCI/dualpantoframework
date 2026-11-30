@@ -8,6 +8,7 @@ GodObject::GodObject(Vector2D position, uint8_t pantoIndex)
     : m_position(position), m_tetherPosition(position), m_obstacleMutex(portMUX_INITIALIZER_UNLOCKED), m_possibleCollisions(new std::set<uint16_t>())
 {
     m_pantoIndex = pantoIndex < 2 ? pantoIndex : 0;
+    setContactParameters(-1, -1, -1);
 }
 
 GodObject::~GodObject()
@@ -283,8 +284,8 @@ void GodObject::leaveGraph()
 Vector2D GodObject::getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition, bool wall){
     // spring damper between the virtual object and the handle
     // the virtual object can either be a) the godobject or b) the tether
-    const auto stiffness = forcePidFactor[m_pantoIndex][0];
-    const auto damping = forceDamping[m_pantoIndex];
+    const double stiffness = m_stiffness;
+    const double damping = m_damping;
     const auto error = godObjectPosition - handlePosition;
     const auto depth = error.length();
     const auto force = wall ?
@@ -305,6 +306,40 @@ void GodObject::setHandleVelocity(Vector2D velocity, double dt)
 {
     m_handleVelocity = velocity;
     m_dt = dt;
+}
+
+void GodObject::setContactParameters(float stiffness, float damping, float maxAddedDamping)
+{
+    // the comparisons fail for NaN, which also means default
+    m_stiffness = stiffness >= 0 ? stiffness : forcePidFactor[m_pantoIndex][0];
+    m_damping = damping >= 0 ? damping : forceDamping[m_pantoIndex];
+    m_maxAddedDamping = maxAddedDamping >= 0 ? maxAddedDamping : -1;
+    m_passivity.setMaxDamping(m_maxAddedDamping);
+}
+
+double GodObject::addedDamping() const
+{
+    return m_inContact ? m_passivity.addedDamping() : 0;
+}
+
+bool GodObject::inContact() const
+{
+    return m_inContact;
+}
+
+float GodObject::contactStiffness() const
+{
+    return m_stiffness;
+}
+
+float GodObject::contactDamping() const
+{
+    return m_damping;
+}
+
+float GodObject::maxAddedDamping() const
+{
+    return m_maxAddedDamping;
 }
 
 void GodObject::endFrame()

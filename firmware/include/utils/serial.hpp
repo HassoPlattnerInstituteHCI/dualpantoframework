@@ -93,6 +93,7 @@ private:
     static void receiveFree();
     static void receiveSpeedControl();
     static void receiveCalibratePid();
+    static void receiveContactParameters();
     static void receiveCreateGraph();
     static void receiveAddGraphNodes();
     static void receiveAddGraphEdges();

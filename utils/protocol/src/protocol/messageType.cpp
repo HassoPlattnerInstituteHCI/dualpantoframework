@@ -14,4 +14,5 @@ std::set<MessageType> TrackedMessageTypes = {
     REMOVE_GRAPH,
     ENABLE_GRAPH,
     DISABLE_GRAPH,
-    SET_GRAPH_SINKS};
+    SET_GRAPH_SINKS,
+    CONTACT_PARAMETERS};

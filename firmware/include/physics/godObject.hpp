@@ -60,6 +60,11 @@ private:
     static constexpr double c_maxSpringDepth = 1.5;
     // the handles differ a bit, so the force gains are per handle
     uint8_t m_pantoIndex = 0;
+    // contact spring and damping, from the hardware config until 0xAC changes them. Floats, so that the
+    // serial task can write them while the physics task reads them.
+    float m_stiffness = 0;
+    float m_damping = 0;
+    float m_maxAddedDamping = -1;
     std::set<uint16_t>* m_possibleCollisions;
     std::deque<GodObjectAction*> m_actionQueue;
 
@@ -119,6 +124,15 @@ public:
     // wall: only pushes out and only damps across the wall; otherwise (freeze) holds the handle at the god object
     Vector2D getCollisionForce(Vector2D godObjectPosition, Vector2D handlePosition, bool wall = true);
     void setHandleVelocity(Vector2D velocity, double dt);
+    // negative or NaN: back to the hardware config (for the maximum: the default of the passivity controller)
+    void setContactParameters(float stiffness, float damping, float maxAddedDamping);
+    // the damping the passivity controller added in the last frame, 0 without contact
+    double addedDamping() const;
+    bool inContact() const;
+    float contactStiffness() const;
+    float contactDamping() const;
+    // negative: the default of the passivity controller
+    float maxAddedDamping() const;
     // after move(): ends the energy count of a contact that is over
     void endFrame();
     Vector2D getTetherForce(Vector2D error);

@@ -40,6 +40,8 @@ ADD_TO_OBSTACLE = 0xA1
 REMOVE_OBSTACLE = 0xA2
 ENABLE_OBSTACLE = 0xA3
 DISABLE_OBSTACLE = 0xA4
+CONTACT_PARAMETERS = 0xAC
+PID = 0x91
 
 RESULTS = {0: "landed", 1: "timed out", 2: "deviated"}
 NAN = float("nan")
@@ -56,6 +58,9 @@ class Recorder:
         self.transitions = []  # (time, panto, result)
         self.loop_stats = []  # (time, task, fps, min, avg, max)
         self.testing = False  # the loop timing during the boot isn't of interest
+        # the firmware's own measurement during a contact, at the full frame rate:
+        # (time, panto, frames, position spread, speed rms, speed max, added damping avg, added damping max)
+        self.contact = []
         session.handlers = {POSITION: self.on_position, TRANSITION_ENDED: self.on_transition}
         self.log_handler = None
 
@@ -73,6 +78,11 @@ class Recorder:
         self.transitions.append((self.now(), payload[0], payload[1] if len(payload) > 1 else 0))
 
     def on_log(self, text):
+        contact = re.search(r"Contact handle (\d+): (\d+) frames, position spread ([\d.]+) mm, speed rms ([\d.]+) "
+                            r"max ([\d.]+) mm/s, added damping avg ([\d.]+) max ([\d.]+)", text)
+        if contact:
+            values = contact.groups()
+            self.contact.append((self.now(), int(values[0]), int(values[1])) + tuple(float(v) for v in values[2:]))
         match = re.search(r"Task (\S+): fps: (\d+), loop period us min/avg/max: (\d+)/(\d+)/(\d+)", text)
         if match and self.testing:
             self.loop_stats.append((self.now(), match.group(1)) + tuple(int(v) for v in match.groups()[1:]))
@@ -351,6 +361,27 @@ def plot_random(path, results, panto):
     plt.close(figure)
 
 
+def set_contact(session, panto, stiffness, damping, max_added):
+    """0xAC, negative values go back to the hardware config."""
+    return session.send_tracked(CONTACT_PARAMETERS, struct.pack(">B3f", panto, stiffness, damping, max_added))
+
+
+def device_contact_stats(recorder, panto, start, end):
+    """The firmware's contact logs in a time window, at the full frame rate."""
+    entries = [c for c in recorder.contact if c[1] == panto and start <= c[0] <= end]
+    if not entries:
+        return {}
+    return {
+        "logs": len(entries),
+        "spreadAvg": round(sum(c[3] for c in entries) / len(entries), 3),
+        "spreadMax": round(max(c[3] for c in entries), 3),
+        "speedRmsAvg": round(sum(c[4] for c in entries) / len(entries), 1),
+        "speedMax": round(max(c[5] for c in entries), 1),
+        "addedDampingAvg": round(sum(c[6] for c in entries) / len(entries), 5),
+        "addedDampingMax": round(max(c[7] for c in entries), 5),
+    }
+
+
 def test_hold(recorder, session, log, panto, center, hold_time, problems):
     ended, _ = move(recorder, session, log, panto, center)
     if ended is None:
@@ -361,14 +392,19 @@ def test_hold(recorder, session, log, panto, center, hold_time, problems):
     frozen_at = recorder.now()
     recorder.wait(hold_time)
     session.send_tracked(FREE, bytes([panto]))
+    recorder.wait(0.6)  # the last contact log
     # the first 0.2 s: switching from position to force control
     stats = motion_stats(recorder.window(panto, frozen_at + 0.2, frozen_at + hold_time))
-    log("handle %i frozen at (%.0f, %.0f) for %.1f s: rms %s mm, peak to peak %s mm, reversals %s (%s Hz)"
+    # the device logs every 0.5 s, the first log includes the switch
+    device = device_contact_stats(recorder, panto, frozen_at + 0.6, frozen_at + hold_time + 0.6)
+    log("handle %i frozen at (%.0f, %.0f) for %.1f s: rms %s mm, peak to peak %s mm, reversals %s (%s Hz) | device: "
+        "position spread %s mm (max %s), speed rms %s mm/s, added damping avg %s max %s"
         % (panto, center[0], center[1], hold_time, stats.get("rms"), stats.get("peakToPeak"),
-           stats.get("reversals"), stats.get("frequency")))
+           stats.get("reversals"), stats.get("frequency"), device.get("spreadAvg"), device.get("spreadMax"),
+           device.get("speedRmsAvg"), device.get("addedDampingAvg"), device.get("addedDampingMax")))
     if stats.get("peakToPeak", 0) > 1:
         problems.append("handle %i: frozen handle moves %.2f mm peak to peak" % (panto, stats["peakToPeak"]))
-    return {"position": center, "time": frozen_at, "stats": stats}
+    return {"position": center, "time": frozen_at, "stats": stats, "device": device}
 
 
 def create_wall(session, panto, wall_id, wall_y, x_from, x_to):
@@ -511,6 +547,15 @@ def main():
                         help="move targets x,y;x,y;... in mm")
     parser.add_argument("--hold-time", type=float, default=3)
     parser.add_argument("--push-time", type=float, default=15)
+    parser.add_argument("--contact", default="",
+                        help="contact parameters (0xAC) before the tests: panto:stiffness,damping,maxAdded;... "
+                             "panto 255 for both, negative values for the hardware config")
+    parser.add_argument("--pid", default="",
+                        help="PID gains (0x91) before the tests: motor:p,i,d;... motor 0..5, 2 and 5 are the handle "
+                             "rotation motors. Until the next restart.")
+    parser.add_argument("--sweep", default="",
+                        help="runs the hold test per handle for each contact parameter set: "
+                             "stiffness,damping,maxAdded;... (negative for the hardware config)")
     parser.add_argument("--count", type=int, default=50, help="random moves per handle")
     parser.add_argument("--seed", type=int, default=None, help="seed of the random moves, a new one every run if not set")
     parser.add_argument("--speeds", default="0.05,10", help="min,max speed of the random moves (1 / tween seconds)")
@@ -566,6 +611,36 @@ def main():
                 return 1
         session.send_tracked(FREE, bytes([0xFF]))
         recorder.testing = True
+        for entry in [e for e in args.pid.split(";") if e]:
+            motor, values = entry.split(":")
+            # not a tracked message
+            device.send(PID, struct.pack(">B3f", int(motor), *[float(v) for v in values.split(",")]))
+            log("PID of motor %s set to %s" % (motor, values))
+        for entry in [e for e in args.contact.split(";") if e]:
+            panto, values = entry.split(":")
+            set_contact(session, int(panto), *[float(v) for v in values.split(",")])
+
+        if args.sweep:
+            rows = []
+            for entry in [e for e in args.sweep.split(";") if e]:
+                values = [float(v) for v in entry.split(",")]
+                for panto in pantos:
+                    set_contact(session, panto, *values)
+                    result = test_hold(recorder, session, log, panto, center, args.hold_time, [])
+                    rows.append({"panto": panto, "parameters": values, "host": result.get("stats", {}),
+                                 "device": result.get("device", {})})
+                    session.send_tracked(FREE, bytes([panto]))
+            # back to the hardware config
+            set_contact(session, 0xFF, -1, -1, -1)
+            summary["sweep"] = rows
+            log("sweep: stiffness, damping, max added -> device position spread avg/max mm, speed rms mm/s, "
+                "added damping avg | host peak to peak mm")
+            for row in rows:
+                device = row["device"]
+                log("  handle %i %-22s -> spread %s/%s, speed %s, added %s | p2p %s"
+                    % (row["panto"], ",".join("%g" % v for v in row["parameters"]), device.get("spreadAvg"),
+                       device.get("spreadMax"), device.get("speedRmsAvg"), device.get("addedDampingAvg"),
+                       row["host"].get("peakToPeak")))
 
         for panto in pantos:
             handle = summary["handles"].setdefault(panto, {})

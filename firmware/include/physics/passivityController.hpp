@@ -31,6 +31,7 @@ private:
     static constexpr double c_minSpeed = 2;
 
     uint8_t m_lag;
+    double m_maxDamping = c_maxDamping;
     Vector2D m_forces[c_historyLength];
     uint8_t m_next = 0;
     uint8_t m_count = 0;
@@ -48,4 +49,6 @@ public:
     void reset();
     // the damping added in the last update, for logging
     double addedDamping() const;
+    // force per mm/s the controller may add at most, negative for the default
+    void setMaxDamping(double maxDamping);
 };

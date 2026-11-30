@@ -243,6 +243,16 @@ void CppLib::sendCalibratePid(uint8_t pantoIndex)
     sendPacket(p);
 }
 
+void CppLib::sendContactParameters(uint8_t pantoIndex, float stiffness, float damping, float maxAddedDamping)
+{
+    auto p = Packet(CONTACT_PARAMETERS, 13); // 1 for index, 3 * 4 for stiffness, damping and max added damping
+    p.sendUInt8(pantoIndex);
+    p.sendFloat(stiffness);
+    p.sendFloat(damping);
+    p.sendFloat(maxAddedDamping);
+    sendPacket(p);
+}
+
 void CppLib::sendSpeedControl(uint8_t tethered, float tetherFactor, float tetherInnerRadius, float tetherOuterRadius, uint8_t strategy, uint8_t pockEnabled)
 {
     auto p = Packet(SPEED_CONTROL, 15); // 1 for index, 4 for tether factor, 4 each for the tether radii, 1 for tether strategy and 1 for pock
@@ -621,6 +631,12 @@ void SERIAL_EXPORT CalibratePid(uint64_t handle, uint8_t pantoIndex)
 {
     CppLib::setActiveHandle(handle);
     CppLib::sendCalibratePid(pantoIndex);
+}
+
+void SERIAL_EXPORT SetContactParameters(uint64_t handle, uint8_t pantoIndex, float stiffness, float damping, float maxAddedDamping)
+{
+    CppLib::setActiveHandle(handle);
+    CppLib::sendContactParameters(pantoIndex, stiffness, damping, maxAddedDamping);
 }
 
 void SERIAL_EXPORT SetSpeedControl(uint64_t handle, uint8_t tethered, float tetherFactor, float tetherInnerRadius, float tetherOuterRadius, uint8_t strategy, uint8_t pockEnabled)
