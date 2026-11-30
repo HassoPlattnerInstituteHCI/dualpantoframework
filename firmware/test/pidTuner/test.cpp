@@ -395,6 +395,69 @@ static void testApproachTimedOutCloseToTheCenterIsEnough()
     CHECK(far.status() == PidTuner::Failed);
 }
 
+static void testSpreadPatternVisitsFiveSites()
+{
+    PidTuner tuner;
+    tuner.start({6, 0, 2000}, c_center, 10, 30);
+    CHECK(tuner.patternLength() == 25);
+    // left, far, right, near, center; each: there, out in x, back, out in y, back
+    const Vector2D sites[] = {Vector2D(-30, -100), Vector2D(0, -130), Vector2D(30, -100), Vector2D(0, -70), c_center};
+    for (auto site = 0; site < 5; ++site)
+    {
+        const auto at = sites[site];
+        CHECK((tuner.patternTarget(site * 5) - at).length() < 1e-9);
+        CHECK((tuner.patternTarget(site * 5 + 1) - (at + Vector2D(10, 0))).length() < 1e-9);
+        CHECK((tuner.patternTarget(site * 5 + 2) - at).length() < 1e-9);
+        CHECK((tuner.patternTarget(site * 5 + 3) - (at + Vector2D(0, -10))).length() < 1e-9);
+        CHECK((tuner.patternTarget(site * 5 + 4) - at).length() < 1e-9);
+    }
+    // a trial runs through all of them, the next one starts at the center
+    Vector2D target;
+    double speed;
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Landed);
+    for (auto move = 0; move < 25; ++move)
+    {
+        CHECK(tuner.nextMove(target, target, speed));
+        CHECK((target - tuner.patternTarget(move)).length() < 1e-9);
+        tuner.sample(target, target, 0.6);
+        tuner.moveEnded(HandleMove::Landed);
+    }
+    CHECK(tuner.trials() == 1);
+    CHECK((target - c_center).length() < 1e-9);
+}
+
+// after an aborted trial the motors stay released before the return to the center, also before a retry
+static void testRestsBeforeReturning()
+{
+    PidTuner tuner;
+    tuner.start({6, 0, 2000}, c_center, c_amplitude);
+    Vector2D target;
+    double speed;
+    CHECK(!tuner.resting(0.001));
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Landed);
+    for (auto move = 0; move < 10; ++move)
+    {
+        CHECK(!tuner.resting(0.001));
+        tuner.nextMove(c_center, target, speed);
+        tuner.sample(target, target, 0.6);
+        tuner.moveEnded(HandleMove::Landed);
+    }
+    tuner.nextMove(c_center, target, speed);
+    tuner.moveEnded(HandleMove::Deviated);
+
+    auto rested = 0.0;
+    while (tuner.resting(0.01))
+    {
+        rested += 0.01;
+    }
+    CHECK(rested >= 0.45 && rested <= 0.55);
+    tuner.nextMove(Vector2D(30, -100), target, speed);
+    tuner.moveEnded(HandleMove::TimedOut);
+    CHECK(tuner.resting(0.01));
+}
+
 static void testCancel()
 {
     PidTuner tuner;
@@ -428,6 +491,8 @@ int main()
     testFailsWhenTheInitialGainsAreUnstable();
     testAbortedTrialRecovers();
     testRecoverIsRetried();
+    testSpreadPatternVisitsFiveSites();
+    testRestsBeforeReturning();
     testApproachTimedOutCloseToTheCenterIsEnough();
     testFallsBackToSofterBaseline();
     testKeepsBestWhenRecoverFails();

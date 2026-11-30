@@ -25,6 +25,13 @@ with the best gains before the next candidate is tried. That return can fail whi
 the aborted trial, so it is tried up to c_maxRecoverAttempts times. If it still fails, the tuning ends with the best
 gains so far, they completed a whole trial.
 
+Gains that are best at one point can be unstable elsewhere, since the linkage needs very different torques across
+the workspace. With a spread, the pattern runs at five places instead of one: left, far, right and near of the
+center by the spread, and the center. At each, out and back in x, then in y. The gains have to work at all of them.
+
+After an aborted trial the motors are released for c_restAfterAbort before the handle returns to the center, so
+that it calms down first. The same before every further attempt to return.
+
 The gains from the config can already be unstable on a handle. Then P and D are halved for the baseline, up to
 c_maxBaselineAttempts times, and the search starts from the first gains that complete the pattern. Only if none do,
 or the very first approach fails, the tuning fails.
@@ -79,8 +86,16 @@ private:
     static constexpr double c_maxP = 20;
     static constexpr double c_minD = 100;
     static constexpr double c_maxD = 50000;
-    static constexpr int c_patternLength = 10;
-    static const double c_pattern[c_patternLength][2]; // in units of the amplitude, relative to the center
+    static constexpr double c_restAfterAbort = 0.5; // s
+    static constexpr int c_singlePatternLength = 10;
+    static const double c_singlePattern[c_singlePatternLength][2]; // in units of the amplitude, relative to the center
+    static constexpr int c_siteCount = 5;
+    static const double c_sites[c_siteCount][2]; // in units of the spread, relative to the center, the center last
+    static constexpr int c_movesPerSite = 5;
+    static constexpr int c_maxPatternLength = c_siteCount * c_movesPerSite;
+    Vector2D m_pattern[c_maxPatternLength];
+    int m_patternLength = 0;
+    double m_restTime = 0;
 
     Status m_status = Idle;
     Phase m_phase = Approach;
@@ -123,7 +138,13 @@ private:
 
 public:
     // center and amplitude in mm; the pattern stays within one amplitude around the center
-    void start(Gains initial, Vector2D center, double amplitude);
+    // spread 0 runs the pattern only at the center
+    void start(Gains initial, Vector2D center, double amplitude, double spread = 0);
+    // call every frame while no move runs: true while the motors have to stay released, before the next move
+    bool resting(double dt);
+    // the targets of one trial
+    int patternLength() const;
+    Vector2D patternTarget(int index) const;
     void cancel();
     bool active() const;
     Status status() const;

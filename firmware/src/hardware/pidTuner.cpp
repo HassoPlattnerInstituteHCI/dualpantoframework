@@ -3,20 +3,47 @@
 #include <cmath>
 
 // out and back in four directions, then a short diagonal one; ends at the center, where the next trial starts
-const double PidTuner::c_pattern[c_patternLength][2] = {
+const double PidTuner::c_singlePattern[c_singlePatternLength][2] = {
     {1, 0}, {0, 0},
     {0, -1}, {0, 0},
     {-1, 0}, {0, 0},
     {0, 1}, {0, 0},
     {0.3, 0.3}, {0, 0}};
 
+// left, far, right, near, then the center, where the next trial starts
+const double PidTuner::c_sites[c_siteCount][2] = {
+    {-1, 0}, {0, -1}, {1, 0}, {0, 1}, {0, 0}};
+
 double PidTuner::clamp(double value, double min, double max)
 {
     return value < min ? min : value > max ? max : value;
 }
 
-void PidTuner::start(Gains initial, Vector2D center, double amplitude)
+void PidTuner::start(Gains initial, Vector2D center, double amplitude, double spread)
 {
+    m_patternLength = 0;
+    if (spread > 0)
+    {
+        for (auto site = 0; site < c_siteCount; ++site)
+        {
+            const auto at = center + Vector2D(c_sites[site][0], c_sites[site][1]) * spread;
+            // there from the last one, out in x and back, out in y (further from the motors) and back
+            m_pattern[m_patternLength++] = at;
+            m_pattern[m_patternLength++] = at + Vector2D(amplitude, 0);
+            m_pattern[m_patternLength++] = at;
+            m_pattern[m_patternLength++] = at + Vector2D(0, -amplitude);
+            m_pattern[m_patternLength++] = at;
+        }
+    }
+    else
+    {
+        for (auto move = 0; move < c_singlePatternLength; ++move)
+        {
+            m_pattern[m_patternLength++] =
+                center + Vector2D(c_singlePattern[move][0], c_singlePattern[move][1]) * amplitude;
+        }
+    }
+    m_restTime = 0;
     m_status = Running;
     m_phase = Approach;
     m_center = center;
@@ -64,8 +91,7 @@ bool PidTuner::nextMove(Vector2D handlePosition, Vector2D& target, double& speed
 
     if (m_phase == Trial)
     {
-        const auto offset = c_pattern[m_moveIndex];
-        target = m_center + Vector2D(offset[0], offset[1]) * m_amplitude;
+        target = m_pattern[m_moveIndex];
         speed = c_moveSpeed;
     }
     else
@@ -167,7 +193,8 @@ void PidTuner::moveEnded(HandleMove::Status status)
         {
             if (m_phase == Recover && ++m_recoverAttempts < c_maxRecoverAttempts)
             {
-                // still shaking from the aborted trial, try again
+                // still shaking from the aborted trial, let it calm down and try again
+                m_restTime = c_restAfterAbort;
                 return;
             }
             // can't get back to the center. The best gains completed a whole trial, they are kept if there are any
@@ -188,9 +215,9 @@ void PidTuner::moveEnded(HandleMove::Status status)
     }
 
     m_trialCost += moveCost(status);
-    if (++m_moveIndex == c_patternLength)
+    if (++m_moveIndex == m_patternLength)
     {
-        finishTrial(m_trialCost / c_patternLength, false);
+        finishTrial(m_trialCost / m_patternLength, false);
     }
 }
 
@@ -216,6 +243,7 @@ void PidTuner::finishTrial(double cost, bool aborted)
             m_moveIndex = 0;
             m_trialCost = 0;
             m_phase = Recover;
+            m_restTime = c_restAfterAbort;
             return;
         }
         m_hasBaseline = true;
@@ -238,6 +266,10 @@ void PidTuner::finishTrial(double cost, bool aborted)
     m_moveIndex = 0;
     m_trialCost = 0;
     m_phase = aborted ? Recover : Trial;
+    if (aborted)
+    {
+        m_restTime = c_restAfterAbort;
+    }
 }
 
 bool PidTuner::nextCandidate()
@@ -283,6 +315,26 @@ bool PidTuner::nextCandidate()
         return true;
     }
     return false;
+}
+
+bool PidTuner::resting(double dt)
+{
+    if (m_status != Running || m_restTime <= 0)
+    {
+        return false;
+    }
+    m_restTime -= dt;
+    return true;
+}
+
+int PidTuner::patternLength() const
+{
+    return m_patternLength;
+}
+
+Vector2D PidTuner::patternTarget(int index) const
+{
+    return m_pattern[index];
 }
 
 PidTuner::Gains PidTuner::initial() const

@@ -6,7 +6,7 @@ Physical oscillation test on the device, without Unity. Drives the handles itsel
                                              [--tests move,hold,wall] [--plot]
 
 Tests (all handles one after another, the other handle is free):
-- pid: runs the PID calibration of the linkage motors (0xAB, up to about 4 minutes), which saves its result.
+- pid: runs the PID calibration of the linkage motors (0xAB, up to about 8 minutes), which saves its result.
 - calibrate: moves to the center and runs the contact calibration (0xAD), which saves its result on the device.
   The two are independent: PID is for moves, contact for walls and the freeze. pid,calibrate runs both.
 - move: moves to a list of targets (--targets) and reports per move the result, duration, overshoot past the target,
@@ -404,8 +404,8 @@ def device_contact_stats(recorder, panto, start, end):
     }
 
 
-def test_pid(recorder, session, log, panto, problems, timeout=600):
-    """0xAB, the firmware moves the handle to the middle itself and logs every trial. Takes up to about 4 minutes."""
+def test_pid(recorder, session, log, panto, problems, timeout=900):
+    """0xAB, the firmware moves the handle to the middle itself and logs every trial. Takes up to about 8 minutes."""
     started = recorder.now()
     session.device.send(CALIBRATE_PID, bytes([panto]))
     end = time.time() + timeout

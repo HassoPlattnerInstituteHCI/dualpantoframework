@@ -198,7 +198,8 @@ void Panto::updateMove()
         const auto center = Vector2D(
             0,
             (c_leftBaseY + c_rightBaseY) / 2 - c_pidCalibrationCenterDistance * reach);
-        m_tuner.start({pid[0], pid[1], pid[2]}, center, c_pidCalibrationAmplitude * reach);
+        m_tuner.start({pid[0], pid[1], pid[2]}, center, c_pidCalibrationAmplitude * reach,
+            c_pidCalibrationSpread * reach);
     }
 
     const auto isTuning = m_tuner.active();
@@ -206,7 +207,8 @@ void Panto::updateMove()
     {
         Vector2D target;
         double speed;
-        if (m_tuner.nextMove(handlePosition, target, speed))
+        // after an unstable trial the motors stay released for a moment, so that the handle calms down
+        if (!m_tuner.resting(dt) && m_tuner.nextMove(handlePosition, target, speed))
         {
             setLinkageGains(m_tuner.gains());
             startMove(target, speed);

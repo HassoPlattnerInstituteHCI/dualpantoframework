@@ -149,6 +149,8 @@ private:
     // follows the motors badly, and even good gains failed there.
     static constexpr double c_pidCalibrationCenterDistance = 1.0;
     static constexpr double c_pidCalibrationAmplitude = 0.12; // times the mean arm reach
+    // times the mean arm reach: the pattern also runs this far left, right, nearer and further away
+    static constexpr double c_pidCalibrationSpread = 0.3;
     PidTuner m_tuner;
     PidCalibrationResult m_pidCalibrationResult = NoPidCalibrationResult;
     PidTuner::Gains m_pidCalibrationGains = {0, 0, 0};
