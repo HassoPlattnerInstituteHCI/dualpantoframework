@@ -6,6 +6,8 @@ Physical oscillation test on the device, without Unity. Drives the handles itsel
                                              [--tests move,hold,wall] [--plot]
 
 Tests (all handles one after another, the other handle is free):
+- home: homing (0xAE), pushes the handle into the gap of the zero position and corrects the encoders. With
+        --home-from it moves the handle away first.
 - pid: runs the PID calibration of the linkage motors (0xAB, up to about 8 minutes), which saves its result.
 - calibrate: moves to the center and runs the contact calibration (0xAD), which saves its result on the device.
   The two are independent: PID is for moves, contact for walls and the freeze. pid,calibrate runs both.
@@ -47,6 +49,9 @@ CONTACT_PARAMETERS = 0xAC
 PID = 0x91
 CALIBRATE_CONTACT = 0xAD
 CALIBRATE_PID = 0xAB
+HOME = 0xAE
+HOMING_ENDED = 0x96
+HOMING_RESULTS = {0: "homed", 1: "failed", 2: "canceled", 3: "not supported"}
 PID_CALIBRATION_ENDED = 0x94
 CONTACT_CALIBRATION_ENDED = 0x95
 CONTACT_RESULTS = {0: "calibrated", 1: "failed", 2: "canceled"}
@@ -71,9 +76,11 @@ class Recorder:
         self.contact = []
         self.contact_calibrations = []  # (time, panto, result, stiffness, damping)
         self.pid_calibrations = []  # (time, panto, result, p, i, d)
+        self.homings = []  # (time, panto, result)
         session.handlers = {POSITION: self.on_position, TRANSITION_ENDED: self.on_transition,
                             CONTACT_CALIBRATION_ENDED: self.on_contact_calibration,
-                            PID_CALIBRATION_ENDED: self.on_pid_calibration}
+                            PID_CALIBRATION_ENDED: self.on_pid_calibration,
+                            HOMING_ENDED: lambda payload: self.homings.append((self.now(), payload[0], payload[1]))}
         self.log_handler = None
 
     def now(self):
@@ -404,6 +411,36 @@ def device_contact_stats(recorder, panto, start, end):
     }
 
 
+def test_home(recorder, session, log, panto, start, problems):
+    """0xAE: pushes the handle into the gap of the zero position and corrects the encoders. With start, the handle is
+    moved there first, to test the way back to the gap."""
+    if start is not None:
+        ended, _ = move(recorder, session, log, panto, start)
+        recorder.wait(0.5)
+        log("handle %i moved away to (%.1f, %.1f) before homing" % ((panto,) + tuple(recorder.position(panto))))
+    before = recorder.position(panto)
+    started = recorder.now()
+    session.device.send(HOME, bytes([panto]))
+    # with the sideways steps up to about a minute
+    end = time.time() + 120
+    while time.time() < end:
+        recorder.wait(0.1)
+        results = [h for h in recorder.homings if h[1] == panto and h[0] >= started]
+        if results:
+            result = HOMING_RESULTS.get(results[0][2], results[0][2])
+            recorder.wait(0.5)
+            after = recorder.position(panto)
+            log("handle %i homing %s after %.1f s, from (%.2f, %.2f), rests at (%.2f, %.2f)"
+                % (panto, result, recorder.now() - started, before[0], before[1], after[0], after[1]))
+            if result != "homed":
+                problems.append("handle %i: homing %s" % (panto, result))
+            return {"result": result, "before": before, "after": after,
+                    "duration": round(recorder.now() - started, 1)}
+    problems.append("handle %i: no homing result" % panto)
+    session.send_tracked(FREE, bytes([panto]))
+    return {}
+
+
 def test_pid(recorder, session, log, panto, problems, timeout=900):
     """0xAB, the firmware moves the handle to the middle itself and logs every trial. Takes up to about 8 minutes."""
     started = recorder.now()
@@ -611,7 +648,8 @@ def main():
     parser.add_argument("--port", default="/dev/cu.SLAB_USBtoUART")
     parser.add_argument("--panto", type=int, default=0xFF, help="0, 1 or 255 for both")
     parser.add_argument("--tests", default="move,hold,wall",
-                        help="comma separated: pid (PID calibration, 0xAB), calibrate (contact calibration, 0xAD), "
+                        help="comma separated: home (homing, 0xAE), pid (PID calibration, 0xAB), "
+                             "calibrate (contact calibration, 0xAD), "
                              "move, hold, wall, push, random")
     parser.add_argument("--center", default="0,-100", help="x,y in mm, for hold, wall and as the middle of the moves")
     parser.add_argument("--targets", default="0,-100;-40,-100;40,-100;0,-140;0,-70;-30,-130;30,-130;0,-100",
@@ -627,6 +665,7 @@ def main():
     parser.add_argument("--sweep", default="",
                         help="runs the hold test per handle for each contact parameter set: "
                              "stiffness,damping,maxAdded;... (negative for the hardware config)")
+    parser.add_argument("--home-from", default="", help="x,y in mm: the home test moves the handle there first")
     parser.add_argument("--count", type=int, default=50, help="random moves per handle")
     parser.add_argument("--seed", type=int, default=None, help="seed of the random moves, a new one every run if not set")
     parser.add_argument("--speeds", default="0.05,10", help="min,max speed of the random moves (1 / tween seconds)")
@@ -715,6 +754,9 @@ def main():
 
         for panto in pantos:
             handle = summary["handles"].setdefault(panto, {})
+            if "home" in tests:
+                start = tuple(float(v) for v in args.home_from.split(",")) if args.home_from else None
+                handle["home"] = test_home(recorder, session, log, panto, start, problems)
             if "pid" in tests:
                 handle["pid"] = test_pid(recorder, session, log, panto, problems)
             if "calibrate" in tests:

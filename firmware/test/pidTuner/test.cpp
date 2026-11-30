@@ -380,17 +380,18 @@ static void testApproachTimedOutCloseToTheCenterIsEnough()
     Vector2D target;
     double speed;
     tuner.nextMove(Vector2D(0, -20), target, speed);
-    tuner.sample(c_center + Vector2D(0, 1.5), c_center, 0.01);
+    // 7 mm off, as soft gains stopped on the device
+    tuner.sample(c_center + Vector2D(0, 7), c_center, 0.01);
     tuner.moveEnded(HandleMove::TimedOut);
     CHECK(tuner.active());
-    CHECK(tuner.nextMove(c_center + Vector2D(0, 1.5), target, speed));
+    CHECK(tuner.nextMove(c_center + Vector2D(0, 7), target, speed));
     CHECK((target - Vector2D(25, -100)).length() < 1e-9);
 
     // too far off is still a failed approach
     PidTuner far;
     far.start({6, 0, 2000}, c_center, c_amplitude);
     far.nextMove(Vector2D(0, -20), target, speed);
-    far.sample(c_center + Vector2D(0, 10), c_center, 0.01);
+    far.sample(c_center + Vector2D(0, 15), c_center, 0.01);
     far.moveEnded(HandleMove::TimedOut);
     CHECK(far.status() == PidTuner::Failed);
 }
@@ -401,7 +402,7 @@ static void testSpreadPatternVisitsFiveSites()
     tuner.start({6, 0, 2000}, c_center, 10, 30);
     CHECK(tuner.patternLength() == 25);
     // left, far, right, near, center; each: there, out in x, back, out in y, back
-    const Vector2D sites[] = {Vector2D(-30, -100), Vector2D(0, -130), Vector2D(30, -100), Vector2D(0, -70), c_center};
+    const Vector2D sites[] = {Vector2D(-30, -100), Vector2D(0, -130), Vector2D(30, -100), Vector2D(0, -85), c_center};
     for (auto site = 0; site < 5; ++site)
     {
         const auto at = sites[site];

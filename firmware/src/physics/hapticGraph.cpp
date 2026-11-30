@@ -200,3 +200,19 @@ void HapticGraph::resetForce(const Vector2D& error)
     m_filteredDerivative = Vector2D(0, 0);
     m_integral = Vector2D(0, 0);
 }
+
+double HapticGraph::stiffness() const
+{
+    return m_p;
+}
+
+Vector2D HapticGraph::integralForce(const Vector2D& error)
+{
+    m_integral = m_integral + error * m_i;
+    auto integralLength = m_integral.length();
+    if (integralLength > c_integralLimit)
+    {
+        m_integral = m_integral * (c_integralLimit / integralLength);
+    }
+    return m_integral;
+}

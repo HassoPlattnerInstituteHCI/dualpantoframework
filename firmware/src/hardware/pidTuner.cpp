@@ -10,9 +10,10 @@ const double PidTuner::c_singlePattern[c_singlePatternLength][2] = {
     {0, 1}, {0, 0},
     {0.3, 0.3}, {0, 0}};
 
-// left, far, right, near, then the center, where the next trial starts
+// left, far, right, near, then the center, where the next trial starts. Near only half as far: closer to the
+// folded linkage a handle can stick even with good gains, that isn't what the pattern should find.
 const double PidTuner::c_sites[c_siteCount][2] = {
-    {-1, 0}, {0, -1}, {1, 0}, {0, 1}, {0, 0}};
+    {-1, 0}, {0, -1}, {1, 0}, {0, 0.5}, {0, 0}};
 
 double PidTuner::clamp(double value, double min, double max)
 {

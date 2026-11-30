@@ -42,6 +42,10 @@ const forceDampingInput = input.forceDamping !== undefined ? input.forceDamping 
 const forceDamping = Array.isArray(forceDampingInput) ?
   forceDampingInput : [forceDampingInput, forceDampingInput];
 
+// homePosition: [x, y] for both handles, or [[x, y], [x, y]] per handle
+const homeInput = input.homePosition !== undefined ? input.homePosition : [0, -14.3];
+const homePosition = Array.isArray(homeInput[0]) ? homeInput : [homeInput, homeInput];
+
 function aggregate(name, valueIfUndefined = 0, map = ((x) => x)) {
   let array = aggregates[name];
   if (!array) {
@@ -247,7 +251,12 @@ constexpr uint32_t hashtableStepsX = ${hashtable.stepsX};
 constexpr uint32_t hashtableStepsY = ${hashtable.stepsY};
 constexpr double hashtableStepSizeX = ${hashtable.stepSizeX};
 constexpr double hashtableStepSizeY = ${hashtable.stepSizeY};
-const uint32_t obstacleChangesPerFrame = ${input.obstacleChangesPerFrame};`;
+const uint32_t obstacleChangesPerFrame = ${input.obstacleChangesPerFrame};
+// mm, where the handle tips are in the gap at the front, pushed back: the zero position of the homing (0xAE).
+// Upper (0) and lower (1) handle.
+const float homePosition[2][2] = {
+  {${homePosition[0].join(', ')}}, {${homePosition[1].join(', ')}}
+};`;
 
 console.log(headerOutput);
 const headerDir = 'firmware/include/config/';

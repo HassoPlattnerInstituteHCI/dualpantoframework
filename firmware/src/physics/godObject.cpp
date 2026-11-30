@@ -249,7 +249,19 @@ bool GodObject::moveOnGraph(Vector2D handlePosition, bool isTweening)
     }
     else
     {
-        auto force = m_activeGraph->computeForce(forceError);
+        // the same spring damper as the walls and the freeze: the graph's own P, but at most the stiffness of the
+        // contact (calibrated per handle, 0xAD), velocity damping, the passivity controller and the cap of the
+        // spring. Its D was a difference per frame and the graph oscillated with it, its I stays.
+        const double graphStiffness = m_activeGraph->stiffness();
+        const double stiffness = graphStiffness < m_stiffness ? graphStiffness : m_stiffness;
+        const double damping = m_damping;
+        const auto maxDepth = stiffness > 0 ? c_maxSpringForce / stiffness : INFINITY;
+        const auto anchor = handlePosition + forceError;
+        auto force = ContactForce::hold(anchor, handlePosition, m_handleVelocity, stiffness, damping, maxDepth);
+        m_inContact = true;
+        force = m_passivity.update(force, handlePosition, m_handleVelocity,
+            ContactForce::springEnergy(forceError.length(), stiffness, maxDepth), m_dt);
+        force = force + m_activeGraph->integralForce(forceError);
         auto engagedMs = millis() - m_graphEnteredAt;
         if (engagedMs < c_graphEngageMs)
         {

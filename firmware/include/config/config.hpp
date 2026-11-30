@@ -104,3 +104,8 @@ constexpr uint32_t hashtableStepsY = 69;
 constexpr double hashtableStepSizeX = 3.0252100840336134;
 constexpr double hashtableStepSizeY = 3.0434782608695654;
 const uint32_t obstacleChangesPerFrame = 1;
+// mm, where the handle tips are in the gap at the front, pushed back: the zero position of the homing (0xAE).
+// Upper (0) and lower (1) handle.
+const float homePosition[2][2] = {
+  {0.44, -14.3}, {0.0, -13.95}
+};

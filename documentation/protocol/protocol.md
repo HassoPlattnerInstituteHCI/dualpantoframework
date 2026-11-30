@@ -67,7 +67,7 @@ The available values for messages from the framework to the hardware are:
   - [0xAB Calibrate PID](#0xAB-Calibrate-PID) - This message starts the automatic tuning of the linkage motors' PID gains.
   - [0xAC Contact parameters](#0xAC-Contact-parameters) - This message sets the stiffness and damping of walls and the freeze for one or both handles.
   - [0xAD Calibrate contact](#0xAD-Calibrate-contact) - This message starts the automatic search for the stiffness and damping of walls and the freeze that a handle holds without oscillating.
-  - [0xAE Home](#0xAE-Home) - This message starts the homing of one or both handles (not implemented in the firmware yet).
+  - [0xAE Home](#0xAE-Home) - This message drives one or both handles into the gap of their zero position and corrects the encoders.
 - 0xB0 to 0xBF - Haptic graph messages (see [Haptic graphs](#Haptic-graphs))
   - [0xB0 Create graph](#0xB0-Create-graph) - This message creates an empty graph. Note: The graph isn't enabled automatically after creation.
   - [0xB1 Add graph nodes](#0xB1-Add-graph-nodes) - This message adds nodes to a graph.
@@ -334,7 +334,7 @@ Available result values:
 
 - 0x00 The handle landed: it stayed within 0.5 mm of the target for 100 ms, and was still within 0.5 mm 250 ms after the motors were released. If it springs back further than that, the motors take over again to correct for it.
 - 0x01 Timed out: the handle didn't land within the duration of the movement (1 / speed, at most 30 seconds) plus 3 seconds, for example because it is blocked or the target is out of reach.
-- 0x02 Off the path: the handle got more than 10 mm away from the straight line between its start and the target, including past the target. The motors are released immediately, but the handle can still coast further.
+- 0x02 Off the path: the handle got more than 10 mm away from the straight line between its start and the target, including past the target. The motors are released immediately, but the handle can still coast further. Also sent when the move runs into an enabled obstacle: the obstacle holds the handle from then on, instead of the move pushing on into it.
 
 No message is sent if the move is replaced or canceled by another motor, freeze or free message.
 
@@ -395,14 +395,14 @@ FFFFFFFF // damping
 
 ### 0x96 Homing ended
 
-This message is sent once a homing started with [0xAE Home](#0xAE-Home) has ended. It contains the pantograph index and the result, both encoded as an 8 bit unsigned integer. A request for both handles (0xFF) is answered with one message per handle.
+This message is sent once a homing started with [0xAE Home](#0xAE-Home) has ended. The handle is released at this point. It contains the pantograph index and the result, both encoded as an 8 bit unsigned integer. A request for both handles (0xFF) is answered with one message per handle.
 
 Available result values:
 
-- 0x00 Homed: the handle found its reference position.
-- 0x01 Failed: the handle couldn't find its reference position.
-- 0x02 Canceled: another motor, freeze or free message arrived during the homing.
-- 0x03 Not supported: this firmware can't home yet. The message is sent right after the request.
+- 0x00 Homed: the handle found its reference position, the arm angles are corrected. The positions are absolute from now on, until the next restart.
+- 0x01 Failed: the handle couldn't get to the gap, a push didn't stop (the handle isn't in the gap), or the correction would have been larger than 0.35 rad per arm. The encoders are as before.
+- 0x02 Canceled: another motor, freeze or free message, or another homing request, arrived during the homing. The encoders are as before.
+- 0x03 Not supported: this firmware can't home. The message is sent right after the request.
 
 Example message:
 ```
@@ -570,7 +570,7 @@ AA       // message type: set speed contol
 
 This message starts the automatic tuning of the P and D gains of the linkage motors of one or both handles. It contains the pantograph index, encoded as an 8 bit unsigned integer. 0xFF calibrates both handles at the same time.
 
-The handle first moves to the middle of its workspace (one mean arm reach in front of the motors, about 100 mm). Then it repeatedly runs a pattern of test moves, each time with other gains, and scores how far it lags behind, how long it takes to settle on the target, how far it overshoots and how much it oscillates. Gains that are best at one point can be unstable elsewhere, since the linkage needs very different torques across the workspace, so the pattern runs at five places: left, further away, right and nearer than the middle (each 30 % of the arm reach, about 30 mm, from it), and the middle. At each it moves out and back in x and in y, by about 12 % of the arm reach (around 12 mm). Starting from the current gains, P and D are scaled up and down, keeping changes that are clearly better, with smaller and smaller steps. This takes up to 20 rounds of about 25 seconds each, so up to about 8 minutes. I isn't tuned.
+The handle first moves to the middle of its workspace (one mean arm reach in front of the motors, about 100 mm). Then it repeatedly runs a pattern of test moves, each time with other gains, and scores how far it lags behind, how long it takes to settle on the target, how far it overshoots and how much it oscillates. Gains that are best at one point can be unstable elsewhere, since the linkage needs very different torques across the workspace, so the pattern runs at five places: left, further away and right of the middle (each 30 % of the arm reach, about 30 mm, from it), nearer than it (only half as far, closer to the folded linkage a handle can stick), and the middle. At each it moves out and back in x and in y, by about 12 % of the arm reach (around 12 mm). Starting from the current gains, P and D are scaled up and down, keeping changes that are clearly better, with smaller and smaller steps. This takes up to 20 rounds of about 25 seconds each, so up to about 8 minutes. I isn't tuned.
 
 If the current gains already make the handle oscillate, P and D are halved (up to three times) until the pattern runs through, and the search starts from there. After a round that made the handle oscillate, the motors are released for half a second, then it returns to the center with the best gains, up to three attempts. If it still can't, the calibration ends with the best gains so far, since they completed the whole pattern.
 
@@ -596,7 +596,7 @@ This message sets how walls, passable obstacles, rails and the [freeze](#0xA8-Fr
 - Damping: force per mm/s of handle velocity. In a wall only the velocity across the wall is damped, sliding along it isn't, and the wall never pulls the handle in.
 - Max added damping: force per mm/s the passivity controller may add at most. It counts the energy of a contact and adds damping only when the contact is about to give the handle more energy than it stored, which is what makes a handle oscillate. 0 switches it off.
 
-A negative value (or NaN) sets that value back to the hardware config (forcePidFactor P and forceDamping), the max added damping back to its default of 0.002. The values are used until the next restart and aren't saved on the device. Haptic graphs have their own gains, see [0xB0 Create graph](#0xB0-Create-graph).
+A negative value (or NaN) sets that value back to the hardware config (forcePidFactor P and forceDamping), the max added damping back to its default of 0.002. The values are used until the next restart and aren't saved on the device. Haptic graphs use them as well, with their own P if that is softer, see [0xB0 Create graph](#0xB0-Create-graph).
 
 While a handle is in contact, the firmware writes a debug log every 0.5 s, measured at the full frame rate: the spread of the position (0 for a handle that holds still), the speed and the damping the passivity controller added. This is meant for tuning, for example with utils/scripts/oscillationTest.py.
 
@@ -644,7 +644,19 @@ FF       // panto index: 0xFF for both handles
 
 This message starts the homing of one or both handles: the handle moves to its reference position, so that the position is known before other calibrations. It contains the pantograph index, encoded as an 8 bit unsigned integer. 0xFF homes both handles.
 
-The homing itself isn't implemented in the firmware yet: every request is answered right away with [0x96 Homing ended](#0x96-Homing-ended) and the result 0x03 not supported. Firmware older than this message doesn't answer at all.
+At rest the handle tips sit in a small gap at the front of the device, and can't move further back from there. Its position is in the hardware config (homePosition, per handle). After a start the firmware may not know where the handle is, the encoders can be off. Only the movements it measures are right, so the homing only relies on those. It uses forces (0.3, see [0x90 Motor](#0x90-Motor)), damped so that the handle moves at most about 40 mm/s:
+
+1. The handle is pushed back, towards the device, until it stops.
+2. It is pushed to the left, then to the right, each until it stops. The gap holds the tip tightly, in there it moves less than 3 mm. If it moves further, it got stuck somewhere else: the back edge of the workspace has pockets, and ridges where the arms are almost aligned and the motors can't move the handle further. Pushed straight back, the handle only gets into the gap from a funnel in front of it.
+3. Not the gap: the handle moves 30 mm forward and sideways, by 20, -20, 40, -40, 60, -60, 80 and -80 mm from where the first push back ended, one after the other, and goes back to 1. After the last one the homing fails.
+4. The gap: the middle of the left and right push is the x of the zero position. Pushed back once more, the y.
+5. Where the firmware saw the zero position and where it really is give the arm angles for both, their difference corrects the encoders of the two arms, until the next restart.
+
+A push stops once the handle moved less than 0.1 mm within 0.3 s, the push back in 1 once it got less than 0.2 mm further back within 1 s: near the ridges the handle only crawls back, and at a ridge it can crawl sideways without getting further back. The push back gives up after 10 s, the others after 2 s. If the correction would be larger than 0.35 rad per arm, the homing fails as well, and the encoders stay as they are. It takes about 5 seconds from in front of the gap, up to about 40 seconds from far away. Obstacles and graphs should be disabled, and nothing may be in the way of the handles. The handle rotation isn't homed.
+
+The result is reported with [0x96 Homing ended](#0x96-Homing-ended), and as a debug log with the correction.
+
+Firmware without homing answers right away with the result 0x03 not supported, firmware older than this message doesn't answer at all.
 
 Example message:
 ```
@@ -675,7 +687,7 @@ This message contains the pantograph index, encoded as an 8 bit unsigned integer
 
 Setting the pantograph index to 0xFF creates the graph for both handles. An existing graph with the same ID is replaced.
 
-A breakaway distance of 0 disables breaking away. Otherwise, it is raised to at least twice the capture radius. Passing a negative or NaN value for P, I or D uses the hardware's `forcePidFactor` of the walls instead. The I term is limited, and the D term is averaged because the encoder angles don't update every frame, so a D value may need different tuning than on the walls.
+A breakaway distance of 0 disables breaking away. Otherwise, it is raised to at least twice the capture radius. Passing a negative or NaN value for P, I or D uses the hardware's `forcePidFactor` of the walls instead. The force towards the way is the same spring damper as the walls and the freeze (see [0xAC Contact parameters](#0xAC-Contact-parameters)): P is the stiffness, but at most the contact stiffness of the handle (from the hardware config, [0xAD Calibrate contact](#0xAD-Calibrate-contact) or 0xAC), since a stiffer spring makes that handle oscillate. The damping is the velocity damping of the contact, D isn't used anymore. The I term stays, it is limited.
 
 Example message for creating a graph for both handles:
 ```

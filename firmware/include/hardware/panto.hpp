@@ -5,6 +5,7 @@
 #include "config/config.hpp"
 #include "hardware/angleAccessor.hpp"
 #include "hardware/handleMove.hpp"
+#include "hardware/homing.hpp"
 #include "hardware/medianFilter.hpp"
 #include "hardware/pidTuner.hpp"
 #include "utils/vector.hpp"
@@ -25,6 +26,14 @@
 class Panto
 {
 public:
+    enum HomingResult
+    {
+        NoHomingResult,
+        Homed,
+        HomingFailed,
+        HomingCanceled
+    };
+
     enum PidCalibrationResult
     {
         NoPidCalibrationResult,
@@ -136,7 +145,8 @@ private:
         NoMoveCommand,
         StartMove,
         CancelMove,
-        StartPidCalibration
+        StartPidCalibration,
+        StartHoming
     };
     HandleMove m_move;
     MoveCommand m_moveCommand = NoMoveCommand;
@@ -152,6 +162,21 @@ private:
     // times the mean arm reach: the pattern also runs this far left, right, nearer and further away
     static constexpr double c_pidCalibrationSpread = 0.3;
     PidTuner m_tuner;
+
+    // Homing: pushes the handle into the gap of the zero position, and corrects the arm angles by the difference
+    // between where the firmware sees it there and where it really is (homePosition). Until the next restart.
+    Homing m_homing;
+    float m_angleOffset[c_dofCount - 1] = {0, 0};
+    // force per mm/s while homing: the pushes move the handle at most about Homing::c_force / this = 40 mm/s, a plain
+    // force would throw it across the workspace
+    static constexpr double c_homingDamping = Homing::c_force / 40;
+    static constexpr double c_homingMoveSpeed = 1; // 1/s, for the sideways steps
+    static constexpr double c_maxHomingCorrection = 0.35; // rad per arm, more isn't encoder drift
+    HomingResult m_homingResult = NoHomingResult;
+    Vector2D m_homingMeasured = Vector2D(0, 0);
+    float m_homingCorrection[c_dofCount - 1] = {0, 0};
+    void updateHoming(const Vector2D handlePosition, const double dt);
+    void finishHoming(HomingResult result);
     PidCalibrationResult m_pidCalibrationResult = NoPidCalibrationResult;
     PidTuner::Gains m_pidCalibrationGains = {0, 0, 0};
     double m_pidCalibrationBaseline = 0;
@@ -163,6 +188,8 @@ private:
     void finishPidCalibration(const PidCalibrationResult result);
     void updateMove();
     void inverseKinematics();
+    // the arm angles for a handle position, false if it is out of reach
+    bool linkageAngles(const Vector2D position, float& left, float& right) const;
     void setMotor(
         const uint8_t& localIndex, const bool& dir, const float& power);
     void disengageMotors();
@@ -177,12 +204,21 @@ public:
     void setTarget(const Vector2D target, const bool isForceRendering);
     void moveTo(const Vector2D target);
     void cancelMove();
+    // a move ran into a wall: it ends as deviated and the wall holds the handle. Pushing on into the wall and the
+    // wall pushing back would alternate every frame, and the handle would bounce. Physics task only.
+    void stopMoveAtWall();
     // gives the motors back to a running move after a force interrupted it
     void resumeMove();
     // returns Landed, TimedOut or Deviated once per finished move, otherwise Idle
     HandleMove::Status consumeMoveResult();
     // tunes P and D of the linkage motors with test moves, any other move, force, freeze or free cancels it
     void calibratePid();
+    // drives the handle into the gap of the zero position and corrects the encoders, any other move, force, freeze
+    // or free cancels it
+    void home();
+    // returns the result once per finished homing, otherwise NoHomingResult. measured: where the firmware saw the
+    // zero position, correction: added to the left and right arm angle (rad)
+    HomingResult consumeHomingResult(Vector2D& measured, float& leftCorrection, float& rightCorrection);
     // returns the result once per finished calibration, otherwise NoPidCalibrationResult. The gains are in use already.
     PidCalibrationResult consumePidCalibrationResult(
         PidTuner::Gains& gains, double& baselineScore, double& score, int& trials);

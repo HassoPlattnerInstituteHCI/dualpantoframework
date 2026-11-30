@@ -27,7 +27,7 @@ gains so far, they completed a whole trial.
 
 Gains that are best at one point can be unstable elsewhere, since the linkage needs very different torques across
 the workspace. With a spread, the pattern runs at five places instead of one: left, far, right and near of the
-center by the spread, and the center. At each, out and back in x, then in y. The gains have to work at all of them.
+center by the spread (nearer only by half of it), and the center. At each, out and back in x, then in y. The gains have to work at all of them.
 
 After an aborted trial the motors are released for c_restAfterAbort before the handle returns to the center, so
 that it calms down first. The same before every further attempt to return.
@@ -68,8 +68,9 @@ private:
     static constexpr double c_approachSpeed = 15; // mm/s; starts near the closed position, where the linkage follows badly
     static constexpr int c_maxTrials = 20;
     static constexpr int c_maxRecoverAttempts = 3;
-    // mm; the approach to the center only has to get close, friction often keeps it from landing within 0.5 mm
-    static constexpr double c_approachTolerance = 3;
+    // mm; the approach to the center only has to get close, friction often keeps it from landing within 0.5 mm.
+    // With soft gains it can stop further off than the move corrects (5 mm), the pattern starts from there anyway.
+    static constexpr double c_approachTolerance = 10;
     static constexpr int c_maxBaselineAttempts = 4;
     static constexpr double c_baselineBackoff = 0.5;
     static constexpr double c_initialStep = 2;

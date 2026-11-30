@@ -179,6 +179,21 @@ void Panto::updateMove()
         m_move.cancel();
         finishPidCalibration(PidCalibrationCanceled);
     }
+    if (command != NoMoveCommand && m_homing.active())
+    {
+        // the same for the homing, the encoders stay as they are
+        finishHoming(HomingCanceled);
+    }
+    if (command == StartHoming)
+    {
+        m_move.cancel();
+        m_homing.start();
+    }
+    if (m_homing.active())
+    {
+        updateHoming(handlePosition, dt);
+        return;
+    }
     if (command == CancelMove)
     {
         m_move.cancel();
@@ -284,6 +299,115 @@ void Panto::updateMove()
     }
 }
 
+void Panto::updateHoming(const Vector2D handlePosition, const double dt)
+{
+    if (m_homing.startMoveNow())
+    {
+        // the sideways step, relative to where the handle got stuck: right even with wrong encoders
+        m_targetX = NAN;
+        m_targetY = NAN;
+        startMove(m_homing.moveTarget(), c_homingMoveSpeed);
+    }
+    auto status = HandleMove::Idle;
+    if (m_move.active())
+    {
+        status = m_move.update(handlePosition, dt);
+        if (status == HandleMove::Running)
+        {
+            const auto reference = m_move.reference();
+            m_filteredX = reference.x;
+            m_filteredY = reference.y;
+        }
+    }
+    m_homing.update(dt, handlePosition, status);
+    if (!m_homing.active())
+    {
+        finishHoming(m_homing.status() == Homing::Homed ? Homed : HomingFailed);
+        return;
+    }
+    if (m_homing.action() == Homing::Push)
+    {
+        // damped, so that the handle moves slowly and stops at a wall
+        m_move.cancel();
+        const auto force = m_homing.pushForce() - m_velocityEstimator.velocity() * c_homingDamping;
+        m_isforceRendering = true;
+        m_targetX = force.x;
+        m_targetY = force.y;
+    }
+}
+
+void Panto::finishHoming(HomingResult result)
+{
+    m_move.cancel();
+    m_isforceRendering = false;
+    m_targetX = NAN;
+    m_targetY = NAN;
+    float correction[2] = {0, 0};
+    const auto measured = m_homing.measured();
+    if (result == Homed)
+    {
+        float realLeft;
+        float realRight;
+        float seenLeft;
+        float seenRight;
+        const auto real = Vector2D(homePosition[c_pantoIndex][0], homePosition[c_pantoIndex][1]);
+        if (linkageAngles(real, realLeft, realRight) && linkageAngles(measured, seenLeft, seenRight))
+        {
+            correction[0] = realLeft - seenLeft;
+            correction[1] = realRight - seenRight;
+            for (auto& value : correction)
+            {
+                value = value > PI ? value - TWO_PI : value < -PI ? value + TWO_PI : value;
+            }
+        }
+        else
+        {
+            result = HomingFailed;
+        }
+        if (fabs(correction[0]) > c_maxHomingCorrection || fabs(correction[1]) > c_maxHomingCorrection)
+        {
+            // that's not drift of the encoders, rather the handle wasn't in the gap
+            result = HomingFailed;
+        }
+        if (result == Homed)
+        {
+            m_angleOffset[c_localLeftIndex] += correction[0];
+            m_angleOffset[c_localRightIndex] += correction[1];
+        }
+    }
+    m_homing.cancel();
+    portENTER_CRITICAL(&m_moveMutex);
+    m_homingResult = result;
+    m_homingMeasured = measured;
+    m_homingCorrection[0] = correction[0];
+    m_homingCorrection[1] = correction[1];
+    if (m_moveCommand == NoMoveCommand)
+    {
+        m_inTransition = false;
+    }
+    portEXIT_CRITICAL(&m_moveMutex);
+}
+
+void Panto::home()
+{
+    portENTER_CRITICAL(&m_moveMutex);
+    m_moveCommand = StartHoming;
+    m_inTransition = true;
+    portEXIT_CRITICAL(&m_moveMutex);
+}
+
+Panto::HomingResult Panto::consumeHomingResult(Vector2D& measured, float& leftCorrection, float& rightCorrection)
+{
+    portENTER_CRITICAL(&m_moveMutex);
+    const auto result = m_homingResult;
+    measured = m_homingMeasured;
+    leftCorrection = m_homingCorrection[0];
+    rightCorrection = m_homingCorrection[1];
+    m_homingResult = NoHomingResult;
+    portEXIT_CRITICAL(&m_moveMutex);
+    return result;
+}
+
 void Panto::inverseKinematics()
 {
     const auto isMoving = m_move.active();
@@ -327,43 +451,55 @@ void Panto::inverseKinematics()
         // position control
         const auto referenceX = isMoving ? m_filteredX : m_targetX;
         const auto referenceY = isMoving ? m_filteredY : m_targetY;
-        const auto leftBaseToTargetX = referenceX - c_leftBaseX;
-        const auto leftBaseToTargetY = referenceY - c_leftBaseY;
-        const auto rightBaseToTargetX = referenceX - c_rightBaseX;
-        const auto rightBaseToTargetY = referenceY - c_rightBaseY;
-        const auto leftBaseToTargetSquared =
-            leftBaseToTargetX * leftBaseToTargetX +
-            leftBaseToTargetY * leftBaseToTargetY;
-        const auto rightBaseToTargetSquared =
-            rightBaseToTargetX * rightBaseToTargetX +
-            rightBaseToTargetY * rightBaseToTargetY;
-        const auto leftBaseToTargetLength =
-            std::sqrt(leftBaseToTargetSquared);
-        const auto rightBaseToTargetLength =
-            std::sqrt(rightBaseToTargetSquared);
-
-        const auto leftInnerAngleCos =
-            (leftBaseToTargetSquared +
-            c_leftInnerLengthSquaredMinusLeftOuterLengthSquared) /
-            (c_leftInnerLengthDoubled * leftBaseToTargetLength);
-        const auto rightInnerAngleCos =
-            (rightBaseToTargetSquared +
-            c_rightInnerLengthSquaredMinusRightOuterLengthSquared) /
-            (c_rightInnerLengthDoubled * rightBaseToTargetLength);
-        const auto leftInnerAngle = std::acos(leftInnerAngleCos);
-        const auto rightInnerAngle = std::acos(rightInnerAngleCos);
-        const auto leftOffsetAngle =
-            std::atan2(leftBaseToTargetY, leftBaseToTargetX);
-        const auto rightOffsetAngle =
-            std::atan2(rightBaseToTargetY, rightBaseToTargetX);
-
-        const auto leftAngle = leftOffsetAngle - leftInnerAngle;
-        const auto rightAngle = rightOffsetAngle + rightInnerAngle;
-
-        m_targetAngle[c_localLeftIndex] = ensureAngleRange(leftAngle);
-        m_targetAngle[c_localRightIndex] = ensureAngleRange(rightAngle);
+        float left;
+        float right;
+        linkageAngles(Vector2D(referenceX, referenceY), left, right);
+        m_targetAngle[c_localLeftIndex] = left;
+        m_targetAngle[c_localRightIndex] = right;
     }
 };
+
+bool Panto::linkageAngles(const Vector2D position, float& left, float& right) const
+{
+    const auto leftBaseToTargetX = position.x - c_leftBaseX;
+    const auto leftBaseToTargetY = position.y - c_leftBaseY;
+    const auto rightBaseToTargetX = position.x - c_rightBaseX;
+    const auto rightBaseToTargetY = position.y - c_rightBaseY;
+    const auto leftBaseToTargetSquared =
+        leftBaseToTargetX * leftBaseToTargetX +
+        leftBaseToTargetY * leftBaseToTargetY;
+    const auto rightBaseToTargetSquared =
+        rightBaseToTargetX * rightBaseToTargetX +
+        rightBaseToTargetY * rightBaseToTargetY;
+    const auto leftBaseToTargetLength =
+        std::sqrt(leftBaseToTargetSquared);
+    const auto rightBaseToTargetLength =
+        std::sqrt(rightBaseToTargetSquared);
+
+    const auto leftInnerAngleCos =
+        (leftBaseToTargetSquared +
+        c_leftInnerLengthSquaredMinusLeftOuterLengthSquared) /
+        (c_leftInnerLengthDoubled * leftBaseToTargetLength);
+    const auto rightInnerAngleCos =
+        (rightBaseToTargetSquared +
+        c_rightInnerLengthSquaredMinusRightOuterLengthSquared) /
+        (c_rightInnerLengthDoubled * rightBaseToTargetLength);
+    const auto leftInnerAngle = std::acos(leftInnerAngleCos);
+    const auto rightInnerAngle = std::acos(rightInnerAngleCos);
+    const auto leftOffsetAngle =
+        std::atan2(leftBaseToTargetY, leftBaseToTargetX);
+    const auto rightOffsetAngle =
+        std::atan2(rightBaseToTargetY, rightBaseToTargetX);
+
+    const auto leftAngle = leftOffsetAngle - leftInnerAngle;
+    const auto rightAngle = rightOffsetAngle + rightInnerAngle;
+
+    const float leftAngleInRange = ensureAngleRange(leftAngle);
+    const float rightAngleInRange = ensureAngleRange(rightAngle);
+    left = leftAngleInRange;
+    right = rightAngleInRange;
+    return !isnan(left) && !isnan(right);
+}
 
 void Panto::setMotor(
     const uint8_t& localIndex, const bool& dir, const float& power)
@@ -412,11 +548,11 @@ void Panto::readEncoders()
             m_actualAngleAccessors[localIndex] = raw;
         }
 
-        m_previousAngle[localIndex] =
-            ensureAngleRange(
-                encoderFlipped[globalIndex] *
-                TWO_PI * m_actualAngleAccessors[localIndex] /
-                encoderSteps[globalIndex]);
+        // the homing corrects the angles of the encoders
+        const float angle =
+            encoderFlipped[globalIndex] * TWO_PI * m_actualAngleAccessors[localIndex] / encoderSteps[globalIndex] +
+            m_angleOffset[localIndex];
+        m_previousAngle[localIndex] = ensureAngleRange(angle);
         m_encoderRequestCount++;
         m_encoderRequestCounts[localIndex]++;
 
@@ -748,6 +884,25 @@ void Panto::moveTo(const Vector2D target)
     m_inTransition = true;
     portEXIT_CRITICAL(&m_moveMutex);
 };
+
+void Panto::stopMoveAtWall()
+{
+    if (!m_move.active() || m_tuner.active() || m_homing.active())
+    {
+        return;
+    }
+    m_move.cancel();
+    m_targetX = NAN;
+    m_targetY = NAN;
+    m_targetAngle[c_localHandleIndex] = NAN;
+    portENTER_CRITICAL(&m_moveMutex);
+    m_moveResult = HandleMove::Deviated;
+    if (m_moveCommand == NoMoveCommand)
+    {
+        m_inTransition = false;
+    }
+    portEXIT_CRITICAL(&m_moveMutex);
+}
 
 void Panto::cancelMove()
 {

@@ -80,6 +80,10 @@ public:
 
     // PID force towards the god object, with the same sign convention and gains as the walls
     Vector2D computeForce(const Vector2D& error);
+    // the P of the graph (force per mm), the god object uses it with the damping of the walls
+    double stiffness() const;
+    // only the I part of computeForce, it also updates the integral
+    Vector2D integralForce(const Vector2D& error);
     void resetForce(const Vector2D& error);
 
 private:

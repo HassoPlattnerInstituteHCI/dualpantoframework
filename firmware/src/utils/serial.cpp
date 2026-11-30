@@ -39,6 +39,7 @@ std::map<MessageType, ReceiveHandler>
         {CALIBRATE_PID, DPSerial::receiveCalibratePid},
         {CONTACT_PARAMETERS, DPSerial::receiveContactParameters},
         {CALIBRATE_CONTACT, DPSerial::receiveCalibrateContact},
+        {HOME, DPSerial::receiveHome},
         {CREATE_GRAPH, DPSerial::receiveCreateGraph},
         {ADD_GRAPH_NODES, DPSerial::receiveAddGraphNodes},
         {ADD_GRAPH_EDGES, DPSerial::receiveAddGraphEdges},
@@ -549,6 +550,20 @@ void DPSerial::receiveCalibrateContact()
     }
 }
 
+void DPSerial::receiveHome()
+{
+    const auto pantoIndex = receiveUInt8();
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            // the result is sent from the I/O loop once it has ended, see sendHomingResults
+            sendQueuedDebugLog("Homing handle %i", i);
+            pantos[i].home();
+        }
+    }
+}
+
 void DPSerial::receiveCalibratePid()
 {
     const auto pantoIndex = receiveUInt8();
@@ -953,6 +968,47 @@ void DPSerial::sendPidCalibrationResults()
         sendFloat(gains.d);
         portEXIT_CRITICAL(&s_serialMutex);
     }
+}
+
+void DPSerial::sendHomingResults()
+{
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        Vector2D measured;
+        float leftCorrection;
+        float rightCorrection;
+        const auto result = pantos[i].consumeHomingResult(measured, leftCorrection, rightCorrection);
+        if (result == Panto::NoHomingResult)
+        {
+            continue;
+        }
+        if (result == Panto::Homed)
+        {
+            sendQueuedDebugLog(
+                "Handle %i homed: zero position seen at (%.2f, %.2f), arm angles corrected by %.4f and %.4f rad",
+                i, measured.x, measured.y, leftCorrection, rightCorrection);
+        }
+        else if (result == Panto::HomingFailed)
+        {
+            sendQueuedDebugLog(
+                "Homing of handle %i failed, the encoders are as before. Is it near the gap, and the gap free?", i);
+        }
+        else
+        {
+            sendQueuedDebugLog("Homing of handle %i canceled, the encoders are as before", i);
+        }
+        sendHomingEnded(i, result == Panto::Homed ? 0 : result == Panto::HomingFailed ? 1 : 2);
+    }
+}
+
+void DPSerial::sendHomingEnded(uint8_t panto, uint8_t result)
+{
+    portENTER_CRITICAL(&s_serialMutex);
+    sendMagicNumber();
+    sendHeader(HOMING_ENDED, 2); // 1 for the panto index, 1 for the result
+    sendUInt8(panto);
+    sendUInt8(result);
+    portEXIT_CRITICAL(&s_serialMutex);
 }
 
 void DPSerial::sendContactCalibrationResults()

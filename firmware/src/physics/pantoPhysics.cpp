@@ -229,6 +229,11 @@ void PantoPhysics::step()
     // force is active when frozen, tethering is enabled or collision is detected
     if(isForceActive )
     {
+        if (isTweening)
+        {
+            // a move ran into a wall: the wall takes over, the move ends
+            m_panto->stopMoveAtWall();
+        }
         m_panto->setTarget(m_godObject->getActiveForce(), true);
     }
     else
