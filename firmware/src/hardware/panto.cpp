@@ -399,16 +399,13 @@ void Panto::readEncoders()
     for (auto localIndex = 0; localIndex < c_dofCount - 1; ++localIndex)
     {
         const auto globalIndex = c_globalIndexOffset + localIndex;
-        //TODO filter out zero value of raw encoder value
 
-        if (m_angleAccessors[localIndex]() == 0)
+        // a raw 0 is treated as a failed read, keep the last value that wasn't 0
+        const auto raw = m_angleAccessors[localIndex]();
+        if (raw != 0)
         {
-            m_actualAngleAccessors[localIndex] = m_prevAngleAccessors[localIndex];
-        }else{
-            m_actualAngleAccessors[localIndex] = m_angleAccessors[localIndex]();
+            m_actualAngleAccessors[localIndex] = raw;
         }
-
-        m_prevAngleAccessors[localIndex] = m_angleAccessors[localIndex]();
 
         m_previousAngle[localIndex] =
             ensureAngleRange(
@@ -449,21 +446,11 @@ void Panto::readEncoders()
     {
         if(m_previousAngle[localIndex]==0)return;
     }
-    if(m_previousAnglesCount>4){
-        m_previousAnglesCount=0;
-        for (auto localIndex = 0; localIndex < c_dofCount - 1; ++localIndex)
-        {
-            std::sort(m_previousAngles[localIndex],m_previousAngles[localIndex] + sizeof(m_previousAngles[localIndex])/sizeof(m_previousAngles[localIndex][0]));
-            m_actuationAngle[localIndex] = m_previousAngles[localIndex][2];
-        }
+    // sliding median, updated every frame: drops single outliers while only delaying by one frame
+    for (auto localIndex = 0; localIndex < c_dofCount - 1; ++localIndex)
+    {
+        m_actuationAngle[localIndex] = m_angleFilter[localIndex].update(m_previousAngle[localIndex]);
     }
-    else{
-        for (auto localIndex = 0; localIndex < c_dofCount - 1; ++localIndex)
-        {
-            m_previousAngles[localIndex][m_previousAnglesCount] = m_previousAngle[localIndex];
-        }
-    }
-    m_previousAnglesCount++;
 };
 
 void Panto::actuateMotors()

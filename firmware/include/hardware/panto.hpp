@@ -5,6 +5,7 @@
 #include "config/config.hpp"
 #include "hardware/angleAccessor.hpp"
 #include "hardware/handleMove.hpp"
+#include "hardware/medianFilter.hpp"
 #include "hardware/pidTuner.hpp"
 #include "utils/vector.hpp"
 #include <EEPROM.h>
@@ -66,18 +67,18 @@ private:
 
     #ifdef LINKAGE_ENCODER_USE_SPI
     AngleAccessor m_angleAccessors[2];
-    uint32_t m_prevAngleAccessors[2];
-    uint32_t m_actualAngleAccessors[2];
+    uint32_t m_actualAngleAccessors[2] = {0, 0}; // last raw value that wasn't 0
     #endif
     Encoder* m_encoder[c_dofCount];
     float m_actuationAngle[c_dofCount];
     float m_previousAngle[c_dofCount];
-    float m_previousAngles[c_dofCount][5];
+    // drops single outliers of the linkage encoders
+    MedianFilter m_angleFilter[c_dofCount - 1];
     float m_targetAngle[c_dofCount];
     float m_previousDiff[c_dofCount];
     float m_integral[c_dofCount];
     float m_derivative[c_dofCount];
-    static constexpr float c_derivativeFilter = 0.2f; // the encoders only update about every 5th frame
+    static constexpr float c_derivativeFilter = 0.2f; // low pass on the derivative against encoder noise
     uint32_t m_prevTime = 0;
 
 //    kalman
@@ -99,7 +100,6 @@ private:
     float DT; // delay between two updates of the filter
 
 
-    int m_previousAnglesCount = 0;
     int m_encoderErrorCount = 0;
     int m_encoderErrorCounts[4] = {0,0,0,0};
     int m_encoderRequestCount = 0;
