@@ -416,8 +416,12 @@ def test_wall(recorder, session, log, panto, center, wall_id, problems):
     above = (center[0], wall_y + 20)
     below = (center[0], wall_y - 20)
     ended, _ = move(recorder, session, log, panto, above)
-    if ended is None:
-        problems.append("handle %i: couldn't move above the wall" % panto)
+    recorder.wait(0.3)
+    position = recorder.position(panto)
+    # the handle has to start above the wall, otherwise the wall is created around it and the test shows nothing
+    if ended is None or position is None or position[1] < wall_y + 10:
+        problems.append("handle %i: couldn't move above the wall (at %s), wall test skipped" % (panto, position))
+        session.send_tracked(FREE, bytes([panto]))
         return {}
     if not create_wall(session, panto, wall_id, wall_y, center[0] - 30, center[0] + 30):
         problems.append("handle %i: wall not acknowledged" % panto)
