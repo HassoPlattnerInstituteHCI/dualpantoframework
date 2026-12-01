@@ -220,10 +220,16 @@ void PidTuner::moveEnded(HandleMove::Status status)
     {
         finishTrial(m_trialCost / m_patternLength, false);
     }
+    else if (m_hasBaseline && m_trialCost / m_patternLength >= m_bestScore * (1 - c_minImprovement))
+    {
+        // the remaining moves can only add to it, this candidate can't be better anymore
+        finishTrial(m_trialCost / m_patternLength, false, true);
+    }
 }
 
-void PidTuner::finishTrial(double cost, bool aborted)
+void PidTuner::finishTrial(double cost, bool aborted, bool stoppedEarly)
 {
+    m_lastTrialStoppedEarly = stoppedEarly;
     m_trials++;
     m_lastTrialGains = m_candidate;
     m_lastTrialScore = cost;
@@ -266,7 +272,8 @@ void PidTuner::finishTrial(double cost, bool aborted)
     }
     m_moveIndex = 0;
     m_trialCost = 0;
-    m_phase = aborted ? Recover : Trial;
+    // after an early stop the handle is somewhere in the pattern, the next trial starts at the center
+    m_phase = aborted || stoppedEarly ? Recover : Trial;
     if (aborted)
     {
         m_restTime = c_restAfterAbort;
@@ -316,6 +323,16 @@ bool PidTuner::nextCandidate()
         return true;
     }
     return false;
+}
+
+bool PidTuner::lastTrialStoppedEarly() const
+{
+    return m_lastTrialStoppedEarly;
+}
+
+double PidTuner::settleTimeout() const
+{
+    return m_phase == Trial ? c_trialSettleTimeout : HandleMove::defaultSettleTimeout();
 }
 
 bool PidTuner::resting(double dt)

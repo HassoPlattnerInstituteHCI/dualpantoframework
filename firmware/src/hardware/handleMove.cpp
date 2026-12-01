@@ -40,9 +40,10 @@ Vector2D HandleMove::closestPointOnPath(Vector2D handlePosition)
     return m_start + path * t;
 }
 
-void HandleMove::start(Vector2D start, Vector2D target, double speed)
+void HandleMove::start(Vector2D start, Vector2D target, double speed, double settleTimeout)
 {
     m_active = true;
+    m_settleTimeout = settleTimeout;
     m_resting = false;
     m_start = start;
     m_target = target;
@@ -61,7 +62,7 @@ void HandleMove::start(Vector2D start, Vector2D target, double speed)
     m_speed = speed > 0 ? tweenRate((target - start).length(), m_duration) : 0;
 
     const auto tweenDuration = 1 / m_speed; // infinite for no speed
-    m_timeLeft = (tweenDuration < c_maxTweenDuration ? tweenDuration : c_maxTweenDuration) + c_settleTimeout;
+    m_timeLeft = (tweenDuration < c_maxTweenDuration ? tweenDuration : c_maxTweenDuration) + m_settleTimeout;
 }
 
 void HandleMove::cancel()
@@ -98,7 +99,7 @@ bool HandleMove::retarget(Vector2D handlePosition, Vector2D target)
     m_tweenEnd = m_target + m_restCompensation;
     m_dwellTime = 0;
     // a target that keeps moving keeps the move alive; a handle that is blocked still times out once the target stops
-    m_timeLeft = m_timeLeft > c_settleTimeout ? m_timeLeft : c_settleTimeout;
+    m_timeLeft = m_timeLeft > m_settleTimeout ? m_timeLeft : m_settleTimeout;
 
     if (m_tweenValue < 1)
     {
@@ -124,7 +125,7 @@ bool HandleMove::retarget(Vector2D handlePosition, Vector2D target)
         m_settleTime = 0;
         const auto tweenDuration = 1 / m_speed; // infinite for no speed
         m_timeLeft = std::max(
-            m_timeLeft, (tweenDuration < c_maxTweenDuration ? tweenDuration : c_maxTweenDuration) + c_settleTimeout);
+            m_timeLeft, (tweenDuration < c_maxTweenDuration ? tweenDuration : c_maxTweenDuration) + m_settleTimeout);
         return true;
     }
 

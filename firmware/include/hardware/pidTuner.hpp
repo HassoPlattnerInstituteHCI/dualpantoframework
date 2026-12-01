@@ -19,6 +19,8 @@ with one candidate set of gains, using the same HandleMove as regular moves, and
 The first trial measures the initial gains. After that, a coordinate descent in log space tries P and D scaled up and
 down by a step factor and keeps a candidate only if it is clearly better than the best so far. Once a round over both
 gains finds nothing better, the step gets smaller, until it drops below c_minStep or c_maxTrials is used up.
+The costs of the moves add up, so once the sum so far can't beat the best score anymore, the trial stops early and the
+handle returns to the center for the next candidate.
 
 A trial is aborted as soon as the handle left the path or oscillated too much. The handle then returns to the center
 with the best gains before the next candidate is tried. That return can fail while the handle is still shaking from
@@ -67,6 +69,9 @@ private:
     static constexpr double c_moveSpeed = 2; // 1/s, so the tween takes 0.5 s
     static constexpr double c_approachSpeed = 15; // mm/s; starts near the closed position, where the linkage follows badly
     static constexpr int c_maxTrials = 20;
+    // s after the tween until a test move times out. A move that hasn't landed by then won't; the regular 3 s made
+    // a trial take a minute on a handle where half of the moves stop short.
+    static constexpr double c_trialSettleTimeout = 1.5;
     static constexpr int c_maxRecoverAttempts = 3;
     // mm; the approach to the center only has to get close, friction often keeps it from landing within 0.5 mm.
     // With soft gains it can stop further off than the move corrects (5 mm), the pattern starts from there anyway.
@@ -117,6 +122,7 @@ private:
     int m_baselineAttempts = 0;
     Gains m_lastTrialGains = {0, 0, 0};
     double m_lastTrialScore = 0;
+    bool m_lastTrialStoppedEarly = false;
     int m_moveIndex = 0;
     double m_trialCost = 0;
 
@@ -134,7 +140,7 @@ private:
 
     static double clamp(double value, double min, double max);
     double moveCost(HandleMove::Status status) const;
-    void finishTrial(double cost, bool aborted);
+    void finishTrial(double cost, bool aborted, bool stoppedEarly = false);
     bool nextCandidate();
 
 public:
@@ -165,4 +171,8 @@ public:
     // the gains and score of the trial that ended last, the score is infinite for an aborted one
     Gains lastTrialGains() const;
     double lastTrialScore() const;
+    // the last trial was stopped once it couldn't beat the best one anymore, its score is the cost so far
+    bool lastTrialStoppedEarly() const;
+    // for the move returned by nextMove
+    double settleTimeout() const;
 };

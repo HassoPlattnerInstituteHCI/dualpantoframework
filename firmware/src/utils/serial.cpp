@@ -40,6 +40,7 @@ std::map<MessageType, ReceiveHandler>
         {CONTACT_PARAMETERS, DPSerial::receiveContactParameters},
         {CALIBRATE_CONTACT, DPSerial::receiveCalibrateContact},
         {HOME, DPSerial::receiveHome},
+        {GO_HOME, DPSerial::receiveGoHome},
         {CREATE_GRAPH, DPSerial::receiveCreateGraph},
         {ADD_GRAPH_NODES, DPSerial::receiveAddGraphNodes},
         {ADD_GRAPH_EDGES, DPSerial::receiveAddGraphEdges},
@@ -757,7 +758,29 @@ void DPSerial::receiveCalibrationRequest()
     DPSerial::sendInstantDebugLog("=== Calibration Request received ===");
     for (auto i = 0; i < pantoCount; ++i)
     {
+        // the user holds the handles at home, the motors must not work against that. The readings jump when the
+        // encoders are set.
+        pantoPhysics[i].cancelContactCalibration();
+        pantos[i].cancelMove();
+        pantos[i].setTarget(Vector2D(NAN, NAN), 0);
+        pantos[i].setRotation(NAN);
+        pantos[i].setIsFrozen(false);
         pantos[i].calibratePanto();
+    }
+}
+
+void DPSerial::receiveGoHome()
+{
+    const auto pantoIndex = receiveUInt8();
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        if (pantoIndex == 0xFF || i == pantoIndex)
+        {
+            // the end is reported with 0x93, see sendMoveResults
+            pantoPhysics[i].cancelContactCalibration();
+            pantos[i].setIsFrozen(false);
+            pantos[i].goHome();
+        }
     }
 }
 

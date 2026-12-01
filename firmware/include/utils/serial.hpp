@@ -96,6 +96,7 @@ private:
     static void receiveContactParameters();
     static void receiveCalibrateContact();
     static void receiveHome();
+    static void receiveGoHome();
     static void receiveCreateGraph();
     static void receiveAddGraphNodes();
     static void receiveAddGraphEdges();

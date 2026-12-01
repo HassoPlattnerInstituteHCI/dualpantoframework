@@ -122,9 +122,9 @@ void Panto::forwardKinematics()
     inverseKinematics();
 }
 
-void Panto::startMove(const Vector2D target, const double speed)
+void Panto::startMove(const Vector2D target, const double speed, const double settleTimeout)
 {
-    m_move.start(Vector2D(m_handleX, m_handleY), target, speed);
+    m_move.start(Vector2D(m_handleX, m_handleY), target, speed, settleTimeout);
     m_isforceRendering = false;
     for (auto localIndex = 0; localIndex < c_dofCount - 1; ++localIndex)
     {
@@ -200,6 +200,25 @@ void Panto::updateMove()
         updateHoming(handlePosition, dt);
         return;
     }
+    if (command != NoMoveCommand && m_goHome.active())
+    {
+        // anything else the host asks for replaces the way home, without a result
+        m_goHome.cancel();
+        m_move.cancel();
+        m_isforceRendering = false;
+        m_targetX = NAN;
+        m_targetY = NAN;
+    }
+    if (command == StartGoHome)
+    {
+        m_move.cancel();
+        m_goHome.start(Vector2D(homePosition[c_pantoIndex][0], homePosition[c_pantoIndex][1]));
+    }
+    if (m_goHome.active())
+    {
+        updateGoHome(handlePosition, dt);
+        return;
+    }
     if (command == CancelMove)
     {
         m_move.cancel();
@@ -241,7 +260,7 @@ void Panto::updateMove()
         if (!m_tuner.resting(dt) && m_tuner.nextMove(handlePosition, target, speed))
         {
             setLinkageGains(m_tuner.gains());
-            startMove(target, speed);
+            startMove(target, speed, m_tuner.settleTimeout());
         }
     }
 
@@ -254,8 +273,15 @@ void Panto::updateMove()
         !m_tuner.sample(handlePosition, m_move.reference(), dt))
     {
         // the candidate gains are unstable
+        DPSerial::sendQueuedDebugLog("PID calibration of handle %i: trial aborted, the handle traveled too far "
+            "(oscillation)", c_pantoIndex);
         m_move.cancel();
         status = HandleMove::Deviated;
+    }
+    else if (isTuning && status == HandleMove::Deviated)
+    {
+        DPSerial::sendQueuedDebugLog("PID calibration of handle %i: trial aborted, the handle left the path at "
+            "(%.1f, %.1f)", c_pantoIndex, handlePosition.x, handlePosition.y);
     }
 
     if (status == HandleMove::Running)
@@ -281,8 +307,9 @@ void Panto::updateMove()
             {
                 const auto gains = m_tuner.lastTrialGains();
                 DPSerial::sendQueuedDebugLog(
-                    "PID calibration of handle %i, trial %i: P %.3f, D %.1f, score %.3f (best %.3f)",
-                    c_pantoIndex, m_tuner.trials(), gains.p, gains.d, m_tuner.lastTrialScore(), m_tuner.bestScore());
+                    "PID calibration of handle %i, trial %i: P %.3f, D %.1f, score %.3f%s (best %.3f)",
+                    c_pantoIndex, m_tuner.trials(), gains.p, gains.d, m_tuner.lastTrialScore(),
+                    m_tuner.lastTrialStoppedEarly() ? " or more, stopped early" : "", m_tuner.bestScore());
             }
             if (m_tuner.status() == PidTuner::Finished || m_tuner.status() == PidTuner::Failed)
             {
@@ -357,6 +384,85 @@ void Panto::updateHoming(const Vector2D handlePosition, const double dt)
         m_targetX = force.x;
         m_targetY = force.y;
     }
+}
+
+void Panto::updateGoHome(const Vector2D handlePosition, const double dt)
+{
+    if (m_goHome.startMoveNow())
+    {
+        m_targetX = NAN;
+        m_targetY = NAN;
+        startMove(m_goHome.approachTarget(), m_tweeningSpeed);
+    }
+    auto status = HandleMove::Idle;
+    if (m_move.active())
+    {
+        status = m_move.update(handlePosition, dt);
+        if (status == HandleMove::Running)
+        {
+            const auto reference = m_move.reference();
+            m_filteredX = reference.x;
+            m_filteredY = reference.y;
+        }
+    }
+    m_goHome.update(dt, handlePosition, status);
+    if (!m_goHome.active())
+    {
+        finishGoHome(m_goHome.result());
+        return;
+    }
+    if (m_goHome.phase() == GoHome::Push)
+    {
+        // damped like the homing, so that the handle slides slowly into the gap and stops there
+        m_move.cancel();
+        const auto force = m_goHome.pushForce() - m_velocityEstimator.velocity() * c_homingDamping;
+        m_isforceRendering = true;
+        m_targetX = force.x;
+        m_targetY = force.y;
+    }
+}
+
+void Panto::finishGoHome(const GoHome::Result result)
+{
+    // the handle rests in the gap, the motors are released
+    m_move.cancel();
+    m_goHome.cancel();
+    m_isforceRendering = false;
+    m_targetX = NAN;
+    m_targetY = NAN;
+    m_targetAngle[c_localHandleIndex] = NAN;
+    portENTER_CRITICAL(&m_moveMutex);
+    m_moveResult =
+        result == GoHome::Arrived ? HandleMove::Landed :
+        result == GoHome::TimedOut ? HandleMove::TimedOut :
+        HandleMove::Deviated;
+    if (m_moveCommand == NoMoveCommand)
+    {
+        m_inTransition = false;
+    }
+    portEXIT_CRITICAL(&m_moveMutex);
+}
+
+void Panto::goHome()
+{
+    portENTER_CRITICAL(&m_moveMutex);
+    m_moveCommand = StartGoHome;
+    m_inTransition = true;
+    portEXIT_CRITICAL(&m_moveMutex);
+}
+
+bool Panto::homeAngles(float& left, float& right) const
+{
+    return linkageAngles(Vector2D(homePosition[c_pantoIndex][0], homePosition[c_pantoIndex][1]), left, right);
+}
+
+void Panto::resetAngleOffset()
+{
+    m_angleOffset[c_localLeftIndex] = 0;
+    m_angleOffset[c_localRightIndex] = 0;
+    // the readings jump with the new zeros, that's no glitch
+    m_jumpFilter[c_localLeftIndex].reset();
+    m_jumpFilter[c_localRightIndex].reset();
 }
 
 void Panto::finishHoming(HomingResult result)
@@ -610,10 +716,12 @@ void Panto::readEncoders()
     {
         if(m_previousAngle[localIndex]==0)return;
     }
-    // sliding median, updated every frame: drops single outliers while only delaying by one frame
+    // implausible jumps first, they can come in runs; then a sliding median, updated every frame: drops single
+    // outliers while only delaying by one frame
     for (auto localIndex = 0; localIndex < c_dofCount - 1; ++localIndex)
     {
-        m_actuationAngle[localIndex] = m_angleFilter[localIndex].update(m_previousAngle[localIndex]);
+        const auto plausible = m_jumpFilter[localIndex].update(m_previousAngle[localIndex]);
+        m_actuationAngle[localIndex] = m_angleFilter[localIndex].update(plausible);
     }
 };
 
@@ -914,6 +1022,8 @@ void Panto::stopMoveAtWall()
     {
         return;
     }
+    // on the way home, the approach move ran into a wall: that ends the way home as well
+    m_goHome.cancel();
     m_move.cancel();
     m_targetX = NAN;
     m_targetY = NAN;
@@ -988,6 +1098,16 @@ void Panto::setRotation(const float rotation)
 {
     m_targetAngle[c_localHandleIndex] = rotation;
 };
+
+const JumpFilter& Panto::jumpFilter(const uint8_t localIndex) const
+{
+    return m_jumpFilter[localIndex];
+}
+
+uint32_t Panto::consumeRejectedJumps(const uint8_t localIndex)
+{
+    return m_jumpFilter[localIndex].consumeRejected();
+}
 
 int Panto::getEncoderErrorCount(){
     int res= m_encoderErrorCount;

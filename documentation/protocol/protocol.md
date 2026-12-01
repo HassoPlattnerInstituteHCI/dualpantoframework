@@ -58,7 +58,7 @@ The available values for messages from the framework to the hardware are:
   - [0xA2 Remove obstacle](#0xA2-Remove-obstacle) - This message specifies an obstacle to remove.
   - [0xA3 Enable obstacle](#0xA3-Enable-obstacle) - This message specifies an obstacle to enable.
   - [0xA4 Disable obstacle](#0xA4-Disable-obstacle) - This message specifies an obstacle to disable.
-  - [0xA5 Calibrate panto](#0xA5-Calibrate-panto) - This message specifies a calibration request.
+  - [0xA5 Calibrate panto](#0xA5-Calibrate-panto) - This message sets the home position: the user holds both handles in the gap, the encoders are set and saved.
   - [0xA6 Create passable obstacle](#0xA6-Create-passable-obstacle) - This message specifies a passable obstacle to be added.
   - [0xA7 Create rail](#0xA7-Create-rail) - This message specifies a haptic guide to be added. A haptic guide is also an obstacle and hence also needs to be enabled and can be disabled. A haptic guide also has a displacement area around it that the user needs to pass to overcome it. That way the strength of the guide can be specified.
   - [0xA8 Freeze](#0xA8-Freeze) - Freeze the handle
@@ -67,7 +67,8 @@ The available values for messages from the framework to the hardware are:
   - [0xAB Calibrate PID](#0xAB-Calibrate-PID) - This message starts the automatic tuning of the linkage motors' PID gains.
   - [0xAC Contact parameters](#0xAC-Contact-parameters) - This message sets the stiffness and damping of walls and the freeze for one or both handles.
   - [0xAD Calibrate contact](#0xAD-Calibrate-contact) - This message starts the automatic search for the stiffness and damping of walls and the freeze that a handle holds without oscillating.
-  - [0xAE Home](#0xAE-Home) - This message drives one or both handles into the gap of their zero position and corrects the encoders.
+  - [0xAE Home](#0xAE-Home) - This message drives one or both handles into the gap of their zero position and corrects the encoders. Automatic, not in use: setting the home with [0xA5](#0xA5-Calibrate-panto) is more reliable.
+  - [0xAF Go home](#0xAF-Go-home) - This message drives one or both handles back into the gap of their home position, for example after a game.
 - 0xB0 to 0xBF - Haptic graph messages (see [Haptic graphs](#Haptic-graphs))
   - [0xB0 Create graph](#0xB0-Create-graph) - This message creates an empty graph. Note: The graph isn't enabled automatically after creation.
   - [0xB1 Add graph nodes](#0xB1-Add-graph-nodes) - This message adds nodes to a graph.
@@ -330,7 +331,7 @@ FFFFFFFF // speed
 
 ### 0x93 Transition ended
 
-This message is sent once a move started with [0x90 Motor](#0x90-Motor) in position mode has ended. The motors are released at this point. It contains the pantograph index and the result, both encoded as an 8 bit unsigned integer.
+This message is sent once a move started with [0x90 Motor](#0x90-Motor) in position mode, or with [0xAF Go home](#0xAF-Go-home), has ended. The motors are released at this point. It contains the pantograph index and the result, both encoded as an 8 bit unsigned integer.
 
 Available result values:
 
@@ -506,6 +507,15 @@ FF       // pantograph index - both handles
 
 ### 0xA5 Calibrate panto
 
+Sets the home position. Before sending it, ask the user to put both handles into the gap of their home position (the handle tips at the front of the device, where they can't move further back) and to hold them there, with the handle rotations at their zero.
+
+- The handles are freed first (as with [0xA9 Free](#0xA9-Free)), the motors don't work against the user. Any move, freeze, calibration or way home running is canceled.
+- The zeros of the four linkage encoders are set so that the firmware sees each handle exactly at its homePosition from the hardware config, and saved on the device. They are also used after a restart, the handles don't have to be at home when the device is switched on. Corrections of the automatic homing ([0xAE Home](#0xAE-Home)) are dropped.
+- The handle rotations are reset to zero, until the next restart.
+- A debug log reports the new zeros.
+
+There's no payload and no answer message. It always sets both handles. A handle that isn't in its gap gets the wrong position from then on, until the next 0xA5, so it's worth checking afterwards that the position messages show homePosition.
+
 Example message for sending calibration request:
 ```
 4450     // magic number
@@ -664,6 +674,33 @@ Example message:
 ```
 4450     // magic number
 AE       // message type: home
+00       // packet ID: not utilized
+0001     // payload length: 1 byte for index
+FF       // panto index: 0xFF for both handles
+```
+
+### 0xAF Go home
+
+This message drives one or both handles back into the gap of their home position (homePosition in the hardware config), for example after a game. It contains the pantograph index, encoded as an 8 bit unsigned integer. 0xFF drives both handles.
+
+The gap is at the edge of the workspace, where the linkage is almost stretched out and position control follows badly. So:
+
+1. The handle moves to 40 mm in front of the gap, like a move with [0x90 Motor](#0x90-Motor), at the speed set with [0x92 Speed](#0x92-Speed). This move doesn't have to be accurate: however it ends, the handle only has to be in the funnel in front of the gap, at most 12 mm sideways of the home position and at most 60 mm in front of it. If it isn't, the motors are released for 0.5 s and the move starts again, up to 3 times.
+2. It is pushed straight back (force 0.3, damped to at most about 40 mm/s), the gap funnels it in. The push stops once the handle moved less than 0.1 mm within 0.3 s.
+3. The motors are released, the handle rests in the gap.
+
+The end is reported with [0x93 Transition ended](#0x93-transition-ended):
+
+- 0x00 Landed: the handle stopped within 3 mm of the home position.
+- 0x01 Timed out: the third move in 1 timed out outside the funnel, or the push didn't stop within 4 s.
+- 0x02 Off the path: the third move in 1 left its path outside the funnel, or a move ran into an enabled obstacle, or the handle stopped more than 3 mm away from the home position (blocked, or the home isn't set, see [0xA5](#0xA5-Calibrate-panto)).
+
+A freeze on the handle is lifted. Any motor, freeze or free message cancels the way home, without a result. Obstacles and graphs should be disabled, they can stop the handle on its way. The handle rotation isn't moved. It takes about 2 seconds plus the move in 1.
+
+Example message:
+```
+4450     // magic number
+AF       // message type: go home
 00       // packet ID: not utilized
 0001     // payload length: 1 byte for index
 FF       // panto index: 0xFF for both handles

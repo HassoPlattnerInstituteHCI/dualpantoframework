@@ -15,6 +15,59 @@ FramerateLimiter spiErrorLimiter = FramerateLimiter::fromSeconds(1);
 SPIEncoderChain* spi;
 #endif
 
+#ifdef LINKAGE_ENCODER_USE_SPI
+// 0xA5: the user holds both handles in the gap of their home position. The zeros of the linkage encoders are set so
+// that the firmware sees them exactly at homePosition, and saved, so that they are used after a restart as well.
+static void setHome()
+{
+    std::vector<uint16_t> positions(numberOfSpiEncoders, 0);
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        float angles[2];
+        if (!pantos[i].homeAngles(angles[0], angles[1]))
+        {
+            DPSerial::sendQueuedDebugLog("Set home: the home position of handle %i is out of reach, check homePosition", i);
+            return;
+        }
+        for (auto j = 0; j < 2; ++j)
+        {
+            const auto globalIndex = i * 3 + j;
+            const auto index = encoderSpiIndex[globalIndex];
+            if (index >= numberOfSpiEncoders)
+            {
+                continue;
+            }
+            // the inverse of Panto::readEncoders
+            const auto steps = (long)encoderStepsFallback[globalIndex];
+            auto raw = lround(encoderFlipped[globalIndex] * angles[j] / TWO_PI * steps) % steps;
+            if (raw < 0)
+            {
+                raw += steps;
+            }
+            // a raw 0 counts as a failed read, a step off doesn't matter
+            positions[index] = raw == 0 ? 1 : raw;
+        }
+    }
+
+    const auto zeros = spi->setPosition(positions);
+    for (auto i = 0; i < pantoCount; ++i)
+    {
+        pantos[i].resetAngleOffset();
+    }
+
+    CalibrationData cd = calibrationDataExists() ?
+        loadCalibrationData() :
+        CalibrationData{0, 0, 0, 0, encoderStepsFallback[2], encoderStepsFallback[5], false, false};
+    cd.zero_1 = zeros[0];
+    cd.zero_2 = zeros[1];
+    cd.zero_3 = zeros[2];
+    cd.zero_4 = zeros[3];
+    saveCalibrationData(cd);
+    DPSerial::sendQueuedDebugLog("Home set and saved, encoder zeros %u %u %u %u",
+        cd.zero_1, cd.zero_2, cd.zero_3, cd.zero_4);
+}
+#endif
+
 void physicsSetup()
 {
     #ifdef LINKAGE_ENCODER_USE_SPI
@@ -148,6 +201,27 @@ void physicsLoop()
         }
         spi->resetErrors();
         #endif
+        uint32_t jumps[4] = {0, 0, 0, 0};
+        uint32_t jumpCount = 0;
+        auto worst = 0;
+        for (auto i = 0; i < pantoCount && i < 2; ++i)
+        {
+            for (auto j = 0; j < 2; ++j)
+            {
+                jumps[i * 2 + j] = pantos[i].consumeRejectedJumps(j);
+                jumpCount += jumps[i * 2 + j];
+                worst = jumps[i * 2 + j] > jumps[worst] ? i * 2 + j : worst;
+            }
+        }
+        if (jumpCount > 0)
+        {
+            const auto& filter = pantos[worst / 2].jumpFilter(worst % 2);
+            DPSerial::sendQueuedDebugLog(
+                "Implausible encoder jumps dropped in the last second, handle 0 left/right: %u/%u, handle 1: %u/%u. "
+                "Last of handle %i %s: read %.4f rad instead of %.4f",
+                jumps[0], jumps[1], jumps[2], jumps[3], worst / 2, worst % 2 == 0 ? "left" : "right",
+                filter.lastRejected(), filter.lastRejectedAgainst());
+        }
         // DPSerial::sendQueuedDebugLog("SPI Errors: %i out of %i requests", spi->getErrors(), spi->getRequests());
         // for(int i=0; i < 2; i++){
         // DPSerial::sendQueuedDebugLog("Encoder Errors panto[0][%i]: %i out of %i requests",i,
@@ -170,7 +244,7 @@ void physicsLoop()
     }
     if(flag){
         #ifdef LINKAGE_ENCODER_USE_SPI
-        std::vector<uint16_t> startPositions(numberOfSpiEncoders);
+        setHome();
         #endif
         for (auto i = 0; i < pantoCount; ++i)
         {

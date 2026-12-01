@@ -9,6 +9,9 @@
 class SPIEncoderChain
 {
 private:
+    // Hz, the most the AS5047 allows. 2 MHz gave about 5 times more corrupted readings next to the running motors,
+    // the longer transfer catches more of their switching.
+    static constexpr uint32_t c_clock = 10000000;
     SPISettings m_settings;
     SPIClass m_spi;
     uint32_t m_numberOfEncoders;
@@ -47,7 +50,8 @@ public:
     bool needsZero();
     void wakeUp();
     void __setZeros();
-    void setPosition(std::vector<uint16_t> positions);
+    // sets the zeros of the encoders so that they read positions now, returns the new zeros
+    std::vector<uint16_t> setPosition(std::vector<uint16_t> positions);
     uint32_t getErrors();
     uint32_t getRequests();
     uint32_t getReads(uint32_t index);

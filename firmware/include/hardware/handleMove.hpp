@@ -66,6 +66,7 @@ private:
     double m_duration = 0; // s, 1 / speed as requested; 0 for no speed
     double m_tweenValue = 0;
     double m_timeLeft = 0;
+    double m_settleTimeout = c_settleTimeout;
     double m_settleTime = 0;
     double m_dwellTime = 0;
     double m_restTime = 0;
@@ -79,7 +80,8 @@ private:
     Vector2D closestPointOnPath(Vector2D handlePosition);
 
 public:
-    void start(Vector2D start, Vector2D target, double speed);
+    // settleTimeout: s after the tween until the move times out
+    void start(Vector2D start, Vector2D target, double speed, double settleTimeout = defaultSettleTimeout());
     void cancel();
     // Moves a running move to a new target and keeps its progress. Returns false if there is no running move or the target
     // moved further than c_maxRetargetStep, then a new move has to be started instead.
@@ -92,4 +94,5 @@ public:
     Vector2D reference() const;
     Vector2D target() const;
     static constexpr double landingTolerance() { return c_landingTolerance; }
+    static constexpr double defaultSettleTimeout() { return c_settleTimeout; }
 };

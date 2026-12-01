@@ -274,6 +274,19 @@ void CppLib::sendCalibrateContact(uint8_t pantoIndex)
     sendPacket(p);
 }
 
+void CppLib::sendSetHome()
+{
+    auto p = Packet(CALIBRATE_PANTO, 0);
+    sendPacket(p);
+}
+
+void CppLib::sendGoHome(uint8_t pantoIndex)
+{
+    auto p = Packet(GO_HOME, 1);
+    p.sendUInt8(pantoIndex);
+    sendPacket(p);
+}
+
 void CppLib::sendSpeedControl(uint8_t tethered, float tetherFactor, float tetherInnerRadius, float tetherOuterRadius, uint8_t strategy, uint8_t pockEnabled)
 {
     auto p = Packet(SPEED_CONTROL, 15); // 1 for index, 4 for tether factor, 4 each for the tether radii, 1 for tether strategy and 1 for pock
@@ -664,6 +677,18 @@ void SERIAL_EXPORT CalibrateContact(uint64_t handle, uint8_t pantoIndex)
 {
     CppLib::setActiveHandle(handle);
     CppLib::sendCalibrateContact(pantoIndex);
+}
+
+void SERIAL_EXPORT SetHome(uint64_t handle)
+{
+    CppLib::setActiveHandle(handle);
+    CppLib::sendSetHome();
+}
+
+void SERIAL_EXPORT GoHome(uint64_t handle, uint8_t pantoIndex)
+{
+    CppLib::setActiveHandle(handle);
+    CppLib::sendGoHome(pantoIndex);
 }
 
 void SERIAL_EXPORT SetSpeedControl(uint64_t handle, uint8_t tethered, float tetherFactor, float tetherInnerRadius, float tetherOuterRadius, uint8_t strategy, uint8_t pockEnabled)

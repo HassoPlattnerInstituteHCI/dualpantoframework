@@ -38,6 +38,9 @@ public:
     static void sendCalibratePid(uint8_t pantoIndex);
     static void sendContactParameters(uint8_t pantoIndex, float stiffness, float damping, float maxAddedDamping);
     static void sendCalibrateContact(uint8_t pantoIndex);
+    // the handles are at home now (0xA5), sets and saves the encoders
+    static void sendSetHome();
+    static void sendGoHome(uint8_t pantoIndex);
     static void sendSpeedControl(uint8_t tethered, float tetherFactor, float tetherInnerRadius, float tetherOuterRadius, uint8_t strategy, uint8_t pockEnabled);
     static uint32_t checkSendQueue(uint32_t maxPackets);
     static void reset();
@@ -84,6 +87,8 @@ extern "C"
     void SERIAL_EXPORT CalibratePid(uint64_t handle, uint8_t pantoIndex);
     void SERIAL_EXPORT SetContactParameters(uint64_t handle, uint8_t pantoIndex, float stiffness, float damping, float maxAddedDamping);
     void SERIAL_EXPORT CalibrateContact(uint64_t handle, uint8_t pantoIndex);
+    void SERIAL_EXPORT SetHome(uint64_t handle);
+    void SERIAL_EXPORT GoHome(uint64_t handle, uint8_t pantoIndex);
     void SERIAL_EXPORT CreateObstacle(uint64_t handle, uint8_t pantoIndex, uint16_t obstacleId, float vector1x, float vector1y, float vector2x, float vector2y);
     void SERIAL_EXPORT CreatePassableObstacle(uint64_t handle, uint8_t pantoIndex, uint16_t obstacleId, float vector1x, float vector1y, float vector2x, float vector2y);
     void SERIAL_EXPORT CreateRail(uint64_t handle, uint8_t pantoIndex, uint16_t obstacleId, float vector1x, float vector1y, float vector2x, float vector2y, float displacement);

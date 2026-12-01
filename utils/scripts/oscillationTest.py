@@ -50,6 +50,8 @@ PID = 0x91
 CALIBRATE_CONTACT = 0xAD
 CALIBRATE_PID = 0xAB
 HOME = 0xAE
+GO_HOME = 0xAF
+SET_HOME = 0xA5  # Calibrate panto
 HOMING_ENDED = 0x96
 HOMING_RESULTS = {0: "homed", 1: "failed", 2: "canceled", 3: "not supported"}
 PID_CALIBRATION_ENDED = 0x94
@@ -441,7 +443,53 @@ def test_home(recorder, session, log, panto, start, problems):
     return {}
 
 
-def test_pid(recorder, session, log, panto, problems, timeout=900):
+def test_set_home(recorder, session, log, homes, wait_time, problems):
+    """0xA5: the user holds both handles in the gap, the encoders are set to the home positions and saved."""
+    log("hold both handles in the gap of their home position now, setting the home in %i s" % wait_time)
+    for left in range(int(wait_time), 0, -1):
+        log("  %i ..." % left)
+        recorder.wait(1)
+    before = {panto: recorder.position(panto) for panto in homes}
+    session.device.send(SET_HOME, b"")
+    recorder.wait(1.5)
+    result = {}
+    for panto, home in homes.items():
+        after = recorder.position(panto)
+        error = math.hypot(after[0] - home[0], after[1] - home[1])
+        log("handle %i: home set, seen at (%.2f, %.2f) before, (%.2f, %.2f) now, %.2f mm from homePosition"
+            % (panto, before[panto][0], before[panto][1], after[0], after[1], error))
+        if error > 1:
+            problems.append("handle %i: %.2f mm from homePosition after setting the home" % (panto, error))
+        result[panto] = {"before": before[panto], "after": after, "error": round(error, 2)}
+    return result
+
+
+def test_go_home(recorder, session, log, panto, start, home, problems, timeout=30):
+    """0xAF: drives the handle from start into the gap of its home position."""
+    if start is not None:
+        move(recorder, session, log, panto, start)
+        recorder.wait(0.5)
+    before = recorder.position(panto)
+    started = recorder.now()
+    session.device.send(GO_HOME, bytes([panto]))
+    ended = recorder.wait_for_transition(panto, started, timeout)
+    if ended is None:
+        problems.append("handle %i: way home didn't end in %i s" % (panto, timeout))
+        session.send_tracked(FREE, bytes([panto]))
+        return {}
+    result = RESULTS.get(ended[1], ended[1])
+    recorder.wait(1)
+    after = recorder.position(panto)
+    error = math.hypot(after[0] - home[0], after[1] - home[1])
+    log("handle %i went home: %s after %.1f s, from (%.1f, %.1f), rests at (%.2f, %.2f), %.2f mm from home"
+        % (panto, result, ended[0] - started, before[0], before[1], after[0], after[1], error))
+    if result != "landed":
+        problems.append("handle %i: way home %s" % (panto, result))
+    return {"result": result, "before": before, "after": after, "error": round(error, 2),
+            "duration": round(ended[0] - started, 1)}
+
+
+def test_pid(recorder, session, log, panto, problems, timeout=2400):
     """0xAB, the firmware moves the handle to the middle itself and logs every trial. Takes up to about 8 minutes."""
     started = recorder.now()
     session.device.send(CALIBRATE_PID, bytes([panto]))
@@ -648,7 +696,8 @@ def main():
     parser.add_argument("--port", default="/dev/cu.SLAB_USBtoUART")
     parser.add_argument("--panto", type=int, default=0xFF, help="0, 1 or 255 for both")
     parser.add_argument("--tests", default="move,hold,wall",
-                        help="comma separated: home (homing, 0xAE), pid (PID calibration, 0xAB), "
+                        help="comma separated: sethome (0xA5, hold both handles in the gap), "
+                             "gohome (0xAF, from --home-from or the center), home (automatic homing, 0xAE), pid (PID calibration, 0xAB), "
                              "calibrate (contact calibration, 0xAD), "
                              "move, hold, wall, push, random")
     parser.add_argument("--center", default="0,-100", help="x,y in mm, for hold, wall and as the middle of the moves")
@@ -665,7 +714,10 @@ def main():
     parser.add_argument("--sweep", default="",
                         help="runs the hold test per handle for each contact parameter set: "
                              "stiffness,damping,maxAdded;... (negative for the hardware config)")
-    parser.add_argument("--home-from", default="", help="x,y in mm: the home test moves the handle there first")
+    parser.add_argument("--home-from", default="", help="x,y;x,y;... in mm: home moves the handle to the first, gohome to each in turn first")
+    parser.add_argument("--homes", default="0.44,-14.3;0,-13.95",
+                        help="homePosition of handle 0;1 from the hardware config, to check sethome and gohome")
+    parser.add_argument("--sethome-wait", type=float, default=8, help="s to get the handles into the gap")
     parser.add_argument("--count", type=int, default=50, help="random moves per handle")
     parser.add_argument("--seed", type=int, default=None, help="seed of the random moves, a new one every run if not set")
     parser.add_argument("--speeds", default="0.05,10", help="min,max speed of the random moves (1 / tween seconds)")
@@ -752,10 +804,18 @@ def main():
                        device.get("spreadMax"), device.get("speedRmsAvg"), device.get("addedDampingAvg"),
                        row["host"].get("peakToPeak")))
 
+        homes = {i: tuple(float(v) for v in h.split(",")) for i, h in enumerate(args.homes.split(";"))}
+        if "sethome" in tests:
+            summary["setHome"] = test_set_home(recorder, session, log, homes, args.sethome_wait, problems)
+
         for panto in pantos:
             handle = summary["handles"].setdefault(panto, {})
+            if "gohome" in tests:
+                starts = [tuple(float(v) for v in p.split(",")) for p in args.home_from.split(";") if p] or [center]
+                handle["goHome"] = [test_go_home(recorder, session, log, panto, start, homes[panto], problems)
+                                    for start in starts]
             if "home" in tests:
-                start = tuple(float(v) for v in args.home_from.split(",")) if args.home_from else None
+                start = tuple(float(v) for v in args.home_from.split(";")[0].split(",")) if args.home_from else None
                 handle["home"] = test_home(recorder, session, log, panto, start, problems)
             if "pid" in tests:
                 handle["pid"] = test_pid(recorder, session, log, panto, problems)

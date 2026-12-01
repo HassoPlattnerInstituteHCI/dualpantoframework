@@ -38,6 +38,7 @@ enum MessageType
     CONTACT_PARAMETERS = 0xAC,
     CALIBRATE_CONTACT = 0xAD,
     HOME = 0xAE,
+    GO_HOME = 0xAF,
     CREATE_GRAPH = 0xB0,
     ADD_GRAPH_NODES = 0xB1,
     ADD_GRAPH_EDGES = 0xB2,

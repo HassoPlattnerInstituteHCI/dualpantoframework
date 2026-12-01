@@ -4,8 +4,10 @@
 
 #include "config/config.hpp"
 #include "hardware/angleAccessor.hpp"
+#include "hardware/goHome.hpp"
 #include "hardware/handleMove.hpp"
 #include "hardware/homing.hpp"
+#include "hardware/jumpFilter.hpp"
 #include "hardware/medianFilter.hpp"
 #include "hardware/pidTuner.hpp"
 #include "utils/vector.hpp"
@@ -84,6 +86,8 @@ private:
     float m_previousAngle[c_dofCount];
     // drops single outliers of the linkage encoders
     MedianFilter m_angleFilter[c_dofCount - 1];
+    // drops readings of the linkage encoders that jump further than an arm can turn in a frame
+    JumpFilter m_jumpFilter[c_dofCount - 1];
     float m_targetAngle[c_dofCount];
     float m_previousDiff[c_dofCount];
     float m_integral[c_dofCount];
@@ -146,7 +150,8 @@ private:
         StartMove,
         CancelMove,
         StartPidCalibration,
-        StartHoming
+        StartHoming,
+        StartGoHome
     };
     HandleMove m_move;
     MoveCommand m_moveCommand = NoMoveCommand;
@@ -179,13 +184,17 @@ private:
     float m_homingCorrection[c_dofCount - 1] = {0, 0};
     void updateHoming(const Vector2D handlePosition, const double dt);
     void finishHoming(HomingResult result);
+    // Go home: drives the handle back into the gap, reported like a move (0x93)
+    GoHome m_goHome;
+    void updateGoHome(const Vector2D handlePosition, const double dt);
+    void finishGoHome(const GoHome::Result result);
     PidCalibrationResult m_pidCalibrationResult = NoPidCalibrationResult;
     PidTuner::Gains m_pidCalibrationGains = {0, 0, 0};
     double m_pidCalibrationBaseline = 0;
     double m_pidCalibrationScore = 0;
     int m_pidCalibrationTrials = 0;
 
-    void startMove(const Vector2D target, const double speed);
+    void startMove(const Vector2D target, const double speed, const double settleTimeout = HandleMove::defaultSettleTimeout());
     void setLinkageGains(const PidTuner::Gains gains);
     void finishPidCalibration(const PidCalibrationResult result);
     void updateMove();
@@ -218,6 +227,13 @@ public:
     // drives the handle into the gap of the zero position and corrects the encoders, any other move, force, freeze
     // or free cancels it
     void home();
+    // drives the handle into the gap of its home position, the end is reported like a move. Any other move, force,
+    // freeze or free cancels it.
+    void goHome();
+    // the arm angles at the home position, false if it is out of reach
+    bool homeAngles(float& left, float& right) const;
+    // drops the corrections of the automatic homing, after the encoders were set to the home position
+    void resetAngleOffset();
     // returns the result once per finished homing, otherwise NoHomingResult. measured: where the firmware saw the
     // zero position, correction: added to the left and right arm angle (rad)
     HomingResult consumeHomingResult(Vector2D& measured, float& leftCorrection, float& rightCorrection);
@@ -235,6 +251,9 @@ public:
     void readEncoders();
     void forwardKinematics();
     void actuateMotors();
+    // readings of the linkage encoder (0 left, 1 right) dropped by the jump filter since the last call. Physics task.
+    uint32_t consumeRejectedJumps(const uint8_t localIndex);
+    const JumpFilter& jumpFilter(const uint8_t localIndex) const;
     int getEncoderErrorCount();
     int getEncoderRequests();
     int getEncoderErrorCounts(int i);

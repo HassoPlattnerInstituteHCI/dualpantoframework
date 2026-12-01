@@ -122,7 +122,7 @@ void SPIEncoderChain::setZero(std::vector<uint16_t> newZero)
 }
 
 SPIEncoderChain::SPIEncoderChain(uint32_t numberOfEncoders)
-: m_settings(10000000, SPI_MSBFIRST, SPI_MODE1) //was 100000
+: m_settings(c_clock, SPI_MSBFIRST, SPI_MODE1)
 , m_spi(HSPI)
 , m_numberOfEncoders(numberOfEncoders)
 , m_encoders(numberOfEncoders, &m_spi)
@@ -328,7 +328,7 @@ bool SPIEncoderChain::needsZero()
     return allZero;
 }
 
-void SPIEncoderChain::setPosition(std::vector<uint16_t> positions)
+std::vector<uint16_t> SPIEncoderChain::setPosition(std::vector<uint16_t> positions)
 {
     auto currentZero = getZero();
     update();
@@ -339,9 +339,11 @@ void SPIEncoderChain::setPosition(std::vector<uint16_t> positions)
     {
         newZero[i] = currentZero[i] + m_encoders[i].m_lastValidAngle;
         newZero[i] -= positions[i];
+        newZero[i] &= 0x3fff; // 14 bit
     }
 
     setZero(newZero);
+    return newZero;
 }
 
 void SPIEncoderChain::wakeUp(){ //call setZero(EEPROM_VALUE)
